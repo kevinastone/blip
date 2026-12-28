@@ -1,6 +1,6 @@
 use askama::Template;
 use axum::Router;
-use axum::extract::{Form, Query, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -20,6 +20,7 @@ const APP_JS: &str = include_str!("../static/app.js");
 pub fn router() -> Router<AppService> {
     Router::new()
         .route("/", get(entries_page))
+        .route("/entries/{id}", get(entry_detail_page))
         .route(
             "/watchlists",
             get(watchlists_page).post(create_watchlist_form),
@@ -93,6 +94,15 @@ struct EntriesTemplate {
     next_url: String,
 }
 
+#[derive(Template)]
+#[template(path = "entry.html")]
+struct EntryDetailTemplate {
+    page_title: String,
+    active_nav: &'static str,
+    counts: EntryCounts,
+    entry: EntryView,
+}
+
 struct EntryView {
     id: i64,
     watchlist_id: i64,
@@ -109,6 +119,10 @@ struct EntryView {
     size_label: String,
     swarm_label: String,
     category: String,
+    infohash: String,
+    summary: String,
+    published_iso: String,
+    discovered_iso: String,
     age_label: String,
     is_read: bool,
     is_starred: bool,
@@ -133,6 +147,11 @@ impl From<Entry> for EntryView {
 
         let download_url = e.download_url.unwrap_or_default();
         let details_url = e.entry_url.unwrap_or_default();
+        let published_iso = e
+            .published_at
+            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .unwrap_or_default();
+        let discovered_iso = e.discovered_at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
 
         Self {
             id: e.id,
@@ -150,11 +169,38 @@ impl From<Entry> for EntryView {
             size_label,
             swarm_label,
             category: e.category.unwrap_or_default(),
+            infohash: e.infohash.unwrap_or_default(),
+            summary: e.summary.unwrap_or_default(),
+            published_iso,
+            discovered_iso,
             age_label,
             is_read: e.is_read,
             is_starred: e.is_starred,
         }
     }
+}
+
+async fn entry_detail_page(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+) -> AppResult<impl IntoResponse> {
+    let entry = svc.get_entry(id).await?;
+    let counts = svc.entry_counts().await?;
+    let page_title = entry.title.clone();
+    let active_nav = if entry.is_starred {
+        "starred"
+    } else if !entry.is_read {
+        "unread"
+    } else {
+        "all"
+    };
+
+    Ok(HtmlTemplate(EntryDetailTemplate {
+        page_title,
+        active_nav,
+        counts,
+        entry: EntryView::from(entry),
+    }))
 }
 
 struct WatchlistView {

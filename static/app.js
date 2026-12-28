@@ -28,9 +28,11 @@
     if (starredEl) starredEl.textContent = String(counts.starred);
   }
 
-  async function toggleRead(row, explicitState) {
-    const id = row.dataset.entryId;
-    const currentlyRead = row.classList.contains("is-read");
+  async function toggleRead(container, explicitState) {
+    const id = container.dataset.entryId;
+    const isDetail = container.classList.contains("entry-detail-actions");
+    const card = isDetail ? document.querySelector(`.entry-detail[data-entry-id="${id}"]`) : container;
+    const currentlyRead = card ? card.classList.contains("is-read") : false;
     const nextRead = explicitState !== undefined ? explicitState : !currentlyRead;
 
     const resp = await fetch(`/api/v1/entries/${id}`, {
@@ -41,17 +43,22 @@
     if (!resp.ok) return;
     const data = await resp.json();
 
-    row.classList.toggle("is-read", data.entry.is_read);
-    const btn = row.querySelector("[data-action='toggle-read']");
+    if (card) card.classList.toggle("is-read", data.entry.is_read);
+    const btn = container.querySelector("[data-action='toggle-read']");
     if (btn) {
-      btn.textContent = data.entry.is_read ? "Unread" : "Read";
+      if (isDetail) {
+        btn.textContent = data.entry.is_read ? "Mark Unread" : "Mark Read";
+      } else {
+        btn.textContent = data.entry.is_read ? "Unread" : "Read";
+      }
     }
     updateNavCounts(data.counts);
   }
 
-  async function toggleStar(row) {
-    const id = row.dataset.entryId;
-    const btn = row.querySelector("[data-action='toggle-star']");
+  async function toggleStar(container) {
+    const id = container.dataset.entryId;
+    const isDetail = container.classList.contains("entry-detail-actions");
+    const btn = container.querySelector("[data-action='toggle-star']");
     const currentlyStarred = btn && btn.classList.contains("starred");
 
     const resp = await fetch(`/api/v1/entries/${id}`, {
@@ -64,7 +71,11 @@
 
     if (btn) {
       btn.classList.toggle("starred", data.entry.is_starred);
-      btn.textContent = data.entry.is_starred ? "★" : "☆";
+      if (isDetail) {
+        btn.textContent = data.entry.is_starred ? "★ Starred" : "☆ Star";
+      } else {
+        btn.textContent = data.entry.is_starred ? "★" : "☆";
+      }
     }
     updateNavCounts(data.counts);
   }
@@ -93,6 +104,9 @@
     const action = target.dataset.action;
 
     if (action === "copy-link") {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
+        return;
+      }
       ev.preventDefault();
       await copyRowLink(target);
       return;
@@ -100,15 +114,15 @@
 
     if (action === "toggle-read") {
       ev.preventDefault();
-      const row = target.closest(".entry-row");
-      if (row) await toggleRead(row);
+      const container = target.closest(".entry-row, .entry-detail-actions");
+      if (container) await toggleRead(container);
       return;
     }
 
     if (action === "toggle-star") {
       ev.preventDefault();
-      const row = target.closest(".entry-row");
-      if (row) await toggleStar(row);
+      const container = target.closest(".entry-row, .entry-detail-actions");
+      if (container) await toggleStar(container);
       return;
     }
 
@@ -328,8 +342,14 @@
       ev.preventDefault();
       const copyBtn = rows[focusedIdx].querySelector("[data-action='copy-link']");
       if (copyBtn) await copyRowLink(copyBtn);
-    } else if (ev.key === "v" && focusedIdx >= 0) {
+    } else if ((ev.key === "Enter" || ev.key === "o") && focusedIdx >= 0) {
       const link = rows[focusedIdx].querySelector("a.entry-title");
+      if (link && link.href) {
+        ev.preventDefault();
+        window.location.href = link.href;
+      }
+    } else if (ev.key === "v" && focusedIdx >= 0) {
+      const link = rows[focusedIdx].querySelector("a[data-original-link]");
       if (link && link.href) {
         ev.preventDefault();
         window.open(link.href, "_blank", "noopener");

@@ -398,7 +398,40 @@ async fn run_end_to_end_for_database(db_url: &str) {
     )
     .unwrap();
     assert!(html.contains("Copy Link"));
+    assert!(html.contains("Original ↗"));
     assert!(html.contains("MAGNET"));
+    assert!(html.contains("/entries/"));
+
+    // Verify entry detail page renders 200 OK with metadata and original URL
+    let remaining_id = store
+        .list_entries(&EntryFilter::default())
+        .await
+        .unwrap()
+        .entries[0]
+        .id;
+    let detail_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/entries/{remaining_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail_resp.status(), StatusCode::OK);
+    let detail_html = String::from_utf8(
+        detail_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(detail_html.contains("Original ↗"));
+    assert!(detail_html.contains("Infohash"));
 
     let wl_resp = app
         .clone()

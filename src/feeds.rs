@@ -289,11 +289,17 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             extra.and_then(|x| x.link.as_deref()),
         );
 
+        let raw_summary = item
+            .content
+            .and_then(|c| c.body)
+            .or_else(|| item.summary.map(|s| s.content));
+
         let entry_url = resolve_entry_details_url(
             &alternate_links,
             extra.and_then(|x| x.comments.as_deref()),
             &item.id,
             download_url.as_deref(),
+            raw_summary.as_deref(),
         );
 
         let size_bytes = attr_size.or_else(|| {
@@ -317,13 +323,9 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             DateTime::from_timestamp(ts.as_second(), ts.subsec_nanosecond().max(0) as u32)
         });
 
-        let raw_summary = item
-            .summary
-            .map(|s| s.content)
-            .or_else(|| item.content.and_then(|c| c.body));
         let summary = raw_summary
             .as_deref()
-            .map(strip_html_and_truncate)
+            .map(format_summary_text)
             .filter(|s| !s.is_empty());
 
         entries.push(NewEntry {
@@ -455,6 +457,7 @@ fn resolve_entry_details_url(
     comments_url: Option<&str>,
     item_id: &str,
     download_url: Option<&str>,
+    raw_summary: Option<&str>,
 ) -> Option<String> {
     // Prefer an HTTP(S) alternate link that is distinct from a binary/magnet download link
     for l in links {
@@ -483,6 +486,13 @@ fn resolve_entry_details_url(
         return Some(id_trimmed.to_string());
     }
 
+    // Fallback: extract first non-media HTTP(S) link embedded in description/summary HTML
+    if let Some(summary) = raw_summary
+        && let Some(found) = extract_first_web_url(summary, download_url)
+    {
+        return Some(found);
+    }
+
     // Finally, if download_url itself is a regular web page link, allow opening it
     if let Some(dl) = download_url
         && (dl.starts_with("http://") || dl.starts_with("https://"))
@@ -491,6 +501,18 @@ fn resolve_entry_details_url(
         return Some(dl.to_string());
     }
 
+    None
+}
+
+fn extract_first_web_url(raw: &str, download_url: Option<&str>) -> Option<String> {
+    let re = regex::Regex::new(r#"https?://[^\s"'<>()]+[^\s"'<>().,;:]"#).ok()?;
+    for m in re.find_iter(raw) {
+        let candidate = m.as_str();
+        if Some(candidate) != download_url && classify_media_url_or_mime(candidate, None).is_none()
+        {
+            return Some(candidate.to_string());
+        }
+    }
     None
 }
 
@@ -679,22 +701,72 @@ fn capture_link_or_enclosure_attrs(
     }
 }
 
-fn strip_html_and_truncate(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len().min(600));
+fn format_summary_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(4096));
+    let mut tag_buf = String::new();
     let mut in_tag = false;
     let mut prev_space = false;
+    let mut consecutive_newlines = 0u8;
 
     for ch in raw.chars() {
         match ch {
-            '<' => in_tag = true,
+            '<' => {
+                in_tag = true;
+                tag_buf.clear();
+            }
             '>' => {
                 in_tag = false;
-                if !prev_space && !out.is_empty() {
+                let tag = tag_buf
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase();
+                let is_block_break = matches!(
+                    tag.as_str(),
+                    "br" | "p"
+                        | "/p"
+                        | "div"
+                        | "/div"
+                        | "li"
+                        | "/li"
+                        | "tr"
+                        | "/tr"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                );
+                if is_block_break {
+                    if !out.is_empty() && consecutive_newlines < 2 {
+                        if out.ends_with(' ') {
+                            out.pop();
+                        }
+                        out.push('\n');
+                        consecutive_newlines += 1;
+                        prev_space = true;
+                    }
+                } else if !prev_space && !out.is_empty() {
                     out.push(' ');
                     prev_space = true;
                 }
             }
-            c if !in_tag => {
+            c if in_tag => {
+                if tag_buf.len() < 32 {
+                    tag_buf.push(c);
+                }
+            }
+            '\n' | '\r' => {
+                if !out.is_empty() && consecutive_newlines < 2 {
+                    if out.ends_with(' ') {
+                        out.pop();
+                    }
+                    out.push('\n');
+                    consecutive_newlines += 1;
+                    prev_space = true;
+                }
+            }
+            c => {
                 if c.is_whitespace() {
                     if !prev_space && !out.is_empty() {
                         out.push(' ');
@@ -703,11 +775,11 @@ fn strip_html_and_truncate(raw: &str) -> String {
                 } else {
                     out.push(c);
                     prev_space = false;
+                    consecutive_newlines = 0;
                 }
             }
-            _ => {}
         }
-        if out.len() >= 900 {
+        if out.len() >= 16_000 {
             out.push('…');
             break;
         }

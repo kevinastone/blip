@@ -1,0 +1,113 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="toolbar">
+  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+    <a href="/" class="btn btn-sm">← Back to Unread</a>
+    <a href="/?status=all&amp;watchlist_id={{ entry.watchlist_id }}" class="btn btn-sm">
+      {{ entry.watchlist_title }}
+    </a>
+  </div>
+  <div class="entry-actions entry-detail-actions" data-entry-id="{{ entry.id }}">
+    {% if entry.has_details_url %}
+    <a
+      href="{{ entry.details_url }}"
+      class="btn btn-sm btn-primary"
+      target="_blank"
+      rel="noopener noreferrer"
+    >Original ↗</a>
+    {% endif %}
+
+    {% if entry.has_download_url %}
+    <a
+      href="{{ entry.download_url }}"
+      class="btn btn-sm"
+      data-action="copy-link"
+      data-copy-url="{{ entry.download_url }}"
+      title="Left-click to copy {{ entry.payload_badge }} URL, or right-click as a link"
+    >Copy Link</a>
+    <a
+      href="{{ entry.download_url }}"
+      class="btn btn-sm"
+      target="_blank"
+      rel="noopener noreferrer"
+    >{{ entry.open_label }} ↗</a>
+    {% endif %}
+
+    <button
+      type="button"
+      class="btn btn-sm {% if entry.is_starred %}starred{% endif %}"
+      data-action="toggle-star"
+    >{% if entry.is_starred %}★ Starred{% else %}☆ Star{% endif %}</button>
+
+    <button
+      type="button"
+      class="btn btn-sm"
+      data-action="toggle-read"
+    >{% if entry.is_read %}Mark Unread{% else %}Mark Read{% endif %}</button>
+  </div>
+</div>
+
+<article class="card entry-detail {% if entry.is_read %}is-read{% endif %}" data-entry-id="{{ entry.id }}">
+  <h1 class="detail-title">
+    {% if entry.has_details_url %}
+    <a href="{{ entry.details_url }}" target="_blank" rel="noopener noreferrer">{{ entry.title }}</a>
+    {% else %}
+    {{ entry.title }}
+    {% endif %}
+  </h1>
+
+  <div class="entry-meta" style="margin-top:8px;">
+    <span class="badge {{ entry.payload_badge_class }}">{{ entry.payload_badge }}</span>
+    <a href="/?status=all&amp;watchlist_id={{ entry.watchlist_id }}" class="badge badge-watchlist">
+      {{ entry.watchlist_title }}
+    </a>
+    {% if !entry.watchlist_tag.is_empty() %}
+    <a href="/?status=all&amp;tag={{ entry.watchlist_tag }}" class="badge badge-tag">#{{ entry.watchlist_tag }}</a>
+    {% endif %}
+    {% if !entry.size_label.is_empty() %}
+    <span class="meta-mono">{{ entry.size_label }}</span>
+    {% endif %}
+    {% if !entry.swarm_label.is_empty() %}
+    <span class="meta-mono swarm-good">{{ entry.swarm_label }}</span>
+    {% endif %}
+    {% if !entry.category.is_empty() %}
+    <span>{{ entry.category }}</span>
+    {% endif %}
+    <span>{{ entry.age_label }}</span>
+  </div>
+
+  <dl class="detail-kv">
+    {% if entry.has_details_url %}
+    <dt>Original</dt>
+    <dd><a href="{{ entry.details_url }}" target="_blank" rel="noopener noreferrer" class="detail-link">{{ entry.details_url }}</a></dd>
+    {% endif %}
+
+    {% if entry.has_download_url %}
+    <dt>Download</dt>
+    <dd><a href="{{ entry.download_url }}" target="_blank" rel="noopener noreferrer" class="detail-link">{{ entry.download_url }}</a></dd>
+    {% endif %}
+
+    {% if !entry.infohash.is_empty() %}
+    <dt>Infohash</dt>
+    <dd class="meta-mono">{{ entry.infohash }}</dd>
+    {% endif %}
+
+    {% if !entry.published_iso.is_empty() %}
+    <dt>Published</dt>
+    <dd class="meta-mono">{{ entry.published_iso }}</dd>
+    {% endif %}
+
+    <dt>Discovered</dt>
+    <dd class="meta-mono">{{ entry.discovered_iso }}</dd>
+  </dl>
+
+  <div class="detail-body">
+    {% if !entry.summary.is_empty() %}
+    <pre class="detail-summary">{{ entry.summary }}</pre>
+    {% else %}
+    <p style="color: var(--text-muted); margin: 0;">No description or article body was provided in this RSS feed item.</p>
+    {% endif %}
+  </div>
+</article>
+{% endblock %}
