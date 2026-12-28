@@ -563,7 +563,6 @@ impl Store {
                                 entries::Entity::update_many()
                                     .filter(entries::Column::WatchlistId.eq(watchlist_id))
                                     .filter(entries::Column::Guid.eq(&item.guid))
-                                    .filter(entries::Column::Summary.is_null())
                                     .col_expr(
                                         entries::Column::Summary,
                                         Expr::value(Some(summary.clone())),

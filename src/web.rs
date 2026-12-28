@@ -209,7 +209,11 @@ impl EntryView {
             swarm_label,
             category: e.category.unwrap_or_default(),
             infohash: e.infohash.unwrap_or_default(),
-            summary: e.summary.unwrap_or_default(),
+            summary: e
+                .summary
+                .as_deref()
+                .map(crate::feeds::sanitize_summary_html)
+                .unwrap_or_default(),
             published_rfc3339,
             published_human_utc,
             discovered_rfc3339,

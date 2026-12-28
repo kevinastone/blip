@@ -370,7 +370,7 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
 
         let summary = raw_summary
             .as_deref()
-            .map(format_summary_text)
+            .map(sanitize_summary_html)
             .filter(|s| !s.is_empty());
 
         entries.push(NewEntry {
@@ -746,88 +746,89 @@ fn capture_link_or_enclosure_attrs(
     }
 }
 
-fn format_summary_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len().min(4096));
-    let mut tag_buf = String::new();
-    let mut in_tag = false;
-    let mut prev_space = false;
-    let mut consecutive_newlines = 0u8;
+const MAX_RAW_SUMMARY_BYTES: usize = 64 * 1024;
 
-    for ch in raw.chars() {
-        match ch {
-            '<' => {
-                in_tag = true;
-                tag_buf.clear();
-            }
-            '>' => {
-                in_tag = false;
-                let tag = tag_buf
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches('/')
-                    .to_ascii_lowercase();
-                let is_block_break = matches!(
-                    tag.as_str(),
-                    "br" | "p"
-                        | "/p"
-                        | "div"
-                        | "/div"
-                        | "li"
-                        | "/li"
-                        | "tr"
-                        | "/tr"
-                        | "h1"
-                        | "h2"
-                        | "h3"
-                        | "h4"
-                );
-                if is_block_break {
-                    if !out.is_empty() && consecutive_newlines < 2 {
-                        if out.ends_with(' ') {
-                            out.pop();
-                        }
-                        out.push('\n');
-                        consecutive_newlines += 1;
-                        prev_space = true;
-                    }
-                } else if !prev_space && !out.is_empty() {
-                    out.push(' ');
-                    prev_space = true;
-                }
-            }
-            c if in_tag => {
-                if tag_buf.len() < 32 {
-                    tag_buf.push(c);
-                }
-            }
-            '\n' | '\r' => {
-                if !out.is_empty() && consecutive_newlines < 2 {
-                    if out.ends_with(' ') {
-                        out.pop();
-                    }
-                    out.push('\n');
-                    consecutive_newlines += 1;
-                    prev_space = true;
-                }
-            }
-            c => {
-                if c.is_whitespace() {
-                    if !prev_space && !out.is_empty() {
-                        out.push(' ');
-                        prev_space = true;
-                    }
-                } else {
-                    out.push(c);
-                    prev_space = false;
-                    consecutive_newlines = 0;
-                }
-            }
-        }
-        if out.len() >= 16_000 {
-            out.push('…');
-            break;
-        }
+/// Sanitizes feed description/content HTML with an explicit tag & URL-scheme allowlist.
+/// Strips scripts, event handlers, iframes, styles, and remote images (preventing tracker pixels),
+/// while preserving safe formatting tags and hardening links with `rel="noopener noreferrer"` and
+/// `target="_blank"`.
+pub fn sanitize_summary_html(raw: &str) -> String {
+    static SANITIZER: std::sync::OnceLock<ammonia::Builder<'static>> = std::sync::OnceLock::new();
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
     }
-    out.trim().to_string()
+
+    let bounded = truncate_utf8(trimmed, MAX_RAW_SUMMARY_BYTES);
+    let builder = SANITIZER.get_or_init(|| {
+        let mut b = ammonia::Builder::new();
+        b.tags(std::collections::HashSet::from([
+            "a",
+            "b",
+            "blockquote",
+            "br",
+            "code",
+            "dd",
+            "div",
+            "dl",
+            "dt",
+            "em",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "hr",
+            "i",
+            "li",
+            "ol",
+            "p",
+            "pre",
+            "s",
+            "small",
+            "span",
+            "strong",
+            "sub",
+            "sup",
+            "table",
+            "tbody",
+            "td",
+            "tfoot",
+            "th",
+            "thead",
+            "tr",
+            "u",
+            "ul",
+        ]))
+        .url_schemes(std::collections::HashSet::from(["http", "https", "magnet"]))
+        .link_rel(Some("noopener noreferrer"))
+        .set_tag_attribute_value("a", "target", "_blank");
+        b
+    });
+
+    let cleaned = builder.clean(bounded).to_string();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+
+    // Preserve line breaks for plain-text descriptions that contain no HTML tags
+    if !cleaned.contains('<') && cleaned.contains('\n') {
+        cleaned.replace("\r\n", "\n").replace('\n', "<br>")
+    } else {
+        cleaned.to_string()
+    }
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }

@@ -1431,3 +1431,23 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
     assert!(refreshed.is_read);
     assert!(refreshed.is_starred);
 }
+
+#[test]
+fn sanitized_html_summary_preserves_safe_links_and_strips_xss() {
+    let raw = r#"<p>Release <b>details</b>: <a href="https://rss.knaben.org//3000000" onclick="alert(1)">Source</a></p>
+        <p><a href="javascript:alert(2)">Bad Link</a></p>
+        <img src="https://tracker.example/pixel.gif" />
+        <script>alert('xss')</script>
+        <iframe src="https://evil.example"></iframe>"#;
+
+    let cleaned = blip::feeds::sanitize_summary_html(raw);
+    assert!(cleaned.contains("<b>details</b>"));
+    assert!(cleaned.contains(r#"href="https://rss.knaben.org//3000000""#));
+    assert!(cleaned.contains(r#"rel="noopener noreferrer""#));
+    assert!(cleaned.contains(r#"target="_blank""#));
+    assert!(!cleaned.contains("onclick"));
+    assert!(!cleaned.contains("javascript:"));
+    assert!(!cleaned.contains("<script"));
+    assert!(!cleaned.contains("<iframe"));
+    assert!(!cleaned.contains("<img"));
+}

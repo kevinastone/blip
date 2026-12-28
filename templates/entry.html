@@ -118,7 +118,7 @@
 
   <div class="detail-body">
     {% if !entry.summary.is_empty() %}
-    <pre class="detail-summary">{{ entry.summary }}</pre>
+    <div class="detail-summary">{{ entry.summary|safe }}</div>
     {% else %}
     <p style="color: var(--text-muted); margin: 0;">No description or article body was provided in this RSS feed item.</p>
     {% endif %}

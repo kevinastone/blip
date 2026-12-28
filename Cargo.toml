@@ -6,6 +6,7 @@ description = "Declarative self-hosted RSS/Atom media release watchlist reader"
 license = "MIT"
 
 [dependencies]
+ammonia = "4"
 anyhow = "1.0"
 askama = "0.16"
 async-trait = "0.1"
