@@ -55,6 +55,7 @@ impl FeedFetcher {
             .timeout(Duration::from_secs(cfg.timeout_secs))
             .gzip(true)
             .deflate(true)
+            .referer(false)
             .redirect(reqwest::redirect::Policy::limited(8))
             .build()?;
         Ok(Self { client })

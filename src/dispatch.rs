@@ -44,7 +44,10 @@ pub struct DispatchReceipt {
 #[derive(Clone)]
 pub struct Dispatcher {
     http_cfg: HttpClientConfig,
-    client: reqwest::Client,
+    /// Used for authenticated SABnzbd and Webhook calls: no Referer and blocks cross-origin redirects.
+    target_client: reqwest::Client,
+    /// Used for `proxy_fetch` downloads of external `.nzb` / `.torrent` payloads: no Referer, allows redirects.
+    download_client: reqwest::Client,
     targets: Vec<DeclarativeTarget>,
 }
 
@@ -53,16 +56,28 @@ impl Dispatcher {
         http_cfg: &HttpClientConfig,
         targets: Vec<DeclarativeTarget>,
     ) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
+        let target_client = reqwest::Client::builder()
             .user_agent(&http_cfg.user_agent)
             .timeout(Duration::from_secs(http_cfg.timeout_secs))
             .gzip(true)
             .deflate(true)
+            .referer(false)
+            .redirect(same_origin_redirect_policy(5))
+            .build()?;
+
+        let download_client = reqwest::Client::builder()
+            .user_agent(&http_cfg.user_agent)
+            .timeout(Duration::from_secs(http_cfg.timeout_secs))
+            .gzip(true)
+            .deflate(true)
+            .referer(false)
+            .redirect(reqwest::redirect::Policy::limited(8))
             .build()?;
 
         Ok(Self {
             http_cfg: http_cfg.clone(),
-            client,
+            target_client,
+            download_client,
             targets,
         })
     }
@@ -121,7 +136,7 @@ impl Dispatcher {
 
         let resp = if target.proxy_fetch {
             let nzb_bytes = self
-                .client
+                .download_client
                 .get(download_url)
                 .send()
                 .await
@@ -151,7 +166,7 @@ impl Dispatcher {
                 form = form.text("cat", cat.trim().to_string());
             }
 
-            self.client
+            self.target_client
                 .post(&api_url)
                 .multipart(form)
                 .send()
@@ -171,7 +186,7 @@ impl Dispatcher {
                 query.push(("cat", cat.trim().to_string()));
             }
 
-            self.client
+            self.target_client
                 .get(&api_url)
                 .query(&query)
                 .send()
@@ -217,6 +232,8 @@ impl Dispatcher {
             .user_agent(&self.http_cfg.user_agent)
             .timeout(Duration::from_secs(self.http_cfg.timeout_secs))
             .cookie_store(true)
+            .referer(false)
+            .redirect(same_origin_redirect_policy(5))
             .build()
             .map_err(|e| AppError::Internal(e.into()))?;
 
@@ -253,7 +270,7 @@ impl Dispatcher {
         let mut form = Form::new();
         if target.proxy_fetch && !download_url.starts_with("magnet:") {
             let torrent_bytes = self
-                .client
+                .download_client
                 .get(download_url)
                 .send()
                 .await
@@ -364,7 +381,7 @@ impl Dispatcher {
         });
 
         let resp = self
-            .client
+            .target_client
             .post(&target.url)
             .headers(header_map)
             .json(&payload)
@@ -387,6 +404,23 @@ impl Dispatcher {
             status.as_u16()
         ))
     }
+}
+
+/// Allows benign same-origin redirects (e.g. path normalization) up to `max_hops`,
+/// but blocks cross-origin redirects so custom headers and API keys are never forwarded
+/// to a different host, scheme, or port.
+fn same_origin_redirect_policy(max_hops: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= max_hops {
+            return attempt.error("too many redirects");
+        }
+        if let Some(prev) = attempt.previous().last()
+            && prev.origin() != attempt.url().origin()
+        {
+            return attempt.error("refusing cross-origin redirect for authenticated target");
+        }
+        attempt.follow()
+    })
 }
 
 fn sanitize_filename(title: &str) -> String {
