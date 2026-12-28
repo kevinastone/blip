@@ -66,17 +66,17 @@ See [`blip.example.yaml`](./blip.example.yaml) for all options.
 
 ## Kubernetes & CloudNativePG Deployment (Helm)
 
-A full Helm chart lives in [`charts/blip/`](./charts/blip/):
+A full Helm chart lives in [`charts/blip/`](./charts/blip/) and is published to GHCR at `oci://ghcr.io/kevinastone/blip/charts/blip`:
 
 ```bash
-# Install pointing at an existing CloudNativePG `<cluster>-app` Secret and an external watchlists Secret
-helm upgrade --install blip ./charts/blip \
+# Install from GHCR pointing at an existing CloudNativePG `<cluster>-app` Secret and an external watchlists Secret
+helm upgrade --install blip oci://ghcr.io/kevinastone/blip/charts/blip \
   --namespace media --create-namespace \
   --set database.existingSecret.name=blip-db-app \
   --set 'extraConfigSecrets[0].name=blip-watchlists'
 
 # Or provision a dedicated CloudNativePG `Cluster` custom resource alongside blip
-helm upgrade --install blip ./charts/blip \
+helm upgrade --install blip oci://ghcr.io/kevinastone/blip/charts/blip \
   --namespace media --create-namespace \
   --set cnpg.enabled=true
 ```
