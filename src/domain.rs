@@ -43,6 +43,7 @@ impl PayloadKind {
 pub struct Watchlist {
     pub id: i64,
     pub title: String,
+    #[serde(skip_serializing)]
     pub feed_url: String,
     pub site_url: Option<String>,
     pub tag: Option<String>,
@@ -391,4 +392,24 @@ pub fn mask_sensitive_url(raw: &str) -> String {
         }
     }
     parsed.into()
+}
+
+/// Allows only `http://` and `https://` URLs (blocks `javascript:`, `data:`, `file:`, etc.).
+pub fn sanitize_http_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| trimmed.to_string())
+}
+
+/// Allows `http://`, `https://`, and `magnet:` URLs for download/enclosure links.
+pub fn sanitize_download_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    matches!(parsed.scheme(), "http" | "https" | "magnet").then(|| trimmed.to_string())
 }

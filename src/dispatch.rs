@@ -7,6 +7,9 @@ use serde::Serialize;
 use crate::config::{DeclarativeTarget, HttpClientConfig, TargetKind};
 use crate::domain::{Entry, PayloadKind};
 use crate::error::{AppError, AppResult};
+use crate::feeds::{read_body_limited, redact_reqwest_err};
+
+const MAX_PROXY_PAYLOAD_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TargetSummary {
@@ -135,20 +138,30 @@ impl Dispatcher {
         let api_url = format!("{}/api", target.url.trim_end_matches('/'));
 
         let resp = if target.proxy_fetch {
-            let nzb_bytes = self
+            let nzb_resp = self
                 .download_client
                 .get(download_url)
                 .send()
                 .await
-                .map_err(|e| AppError::Upstream(format!("failed to fetch NZB payload: {e}")))?
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "failed to fetch NZB payload: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?
                 .error_for_status()
-                .map_err(|e| AppError::Upstream(format!("NZB fetch returned error: {e}")))?
-                .bytes()
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "NZB fetch returned error: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?;
+            let nzb_bytes = read_body_limited(nzb_resp, MAX_PROXY_PAYLOAD_BYTES)
                 .await
                 .map_err(|e| AppError::Upstream(format!("failed reading NZB bytes: {e}")))?;
 
             let filename = format!("{}.nzb", sanitize_filename(&entry.title));
-            let file_part = Part::bytes(nzb_bytes.to_vec())
+            let file_part = Part::bytes(nzb_bytes)
                 .file_name(filename)
                 .mime_str("application/x-nzb")
                 .map_err(|e| AppError::Internal(e.into()))?;
@@ -171,7 +184,12 @@ impl Dispatcher {
                 .multipart(form)
                 .send()
                 .await
-                .map_err(|e| AppError::Upstream(format!("SABnzbd request failed: {e}")))?
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "SABnzbd request failed: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?
         } else {
             let mut query: Vec<(&str, String)> = vec![
                 ("mode", "addurl".to_string()),
@@ -191,12 +209,20 @@ impl Dispatcher {
                 .query(&query)
                 .send()
                 .await
-                .map_err(|e| AppError::Upstream(format!("SABnzbd request failed: {e}")))?
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "SABnzbd request failed: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?
         };
 
         let status = resp.status();
         let body: serde_json::Value = resp.json().await.map_err(|e| {
-            AppError::Upstream(format!("invalid SABnzbd JSON response ({status}): {e}"))
+            AppError::Upstream(format!(
+                "invalid SABnzbd JSON response ({status}): {}",
+                redact_reqwest_err(&e)
+            ))
         })?;
 
         if !status.is_success() || body.get("status").and_then(|v| v.as_bool()) != Some(true) {
@@ -255,7 +281,12 @@ impl Dispatcher {
                 .form(&[("username", username.trim()), ("password", password)])
                 .send()
                 .await
-                .map_err(|e| AppError::Upstream(format!("qBittorrent login failed: {e}")))?;
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "qBittorrent login failed: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?;
 
             let login_status = login_resp.status();
             let login_body = login_resp.text().await.unwrap_or_default();
@@ -269,20 +300,30 @@ impl Dispatcher {
 
         let mut form = Form::new();
         if target.proxy_fetch && !download_url.starts_with("magnet:") {
-            let torrent_bytes = self
+            let torrent_resp = self
                 .download_client
                 .get(download_url)
                 .send()
                 .await
-                .map_err(|e| AppError::Upstream(format!("failed to fetch torrent payload: {e}")))?
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "failed to fetch torrent payload: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?
                 .error_for_status()
-                .map_err(|e| AppError::Upstream(format!("torrent fetch returned error: {e}")))?
-                .bytes()
+                .map_err(|e| {
+                    AppError::Upstream(format!(
+                        "torrent fetch returned error: {}",
+                        redact_reqwest_err(&e)
+                    ))
+                })?;
+            let torrent_bytes = read_body_limited(torrent_resp, MAX_PROXY_PAYLOAD_BYTES)
                 .await
                 .map_err(|e| AppError::Upstream(format!("failed reading torrent bytes: {e}")))?;
 
             let filename = format!("{}.torrent", sanitize_filename(&entry.title));
-            let file_part = Part::bytes(torrent_bytes.to_vec())
+            let file_part = Part::bytes(torrent_bytes)
                 .file_name(filename)
                 .mime_str("application/x-bittorrent")
                 .map_err(|e| AppError::Internal(e.into()))?;
@@ -323,10 +364,12 @@ impl Dispatcher {
         if let Some(key) = api_key {
             add_req = add_req.bearer_auth(key);
         }
-        let add_resp = add_req
-            .send()
-            .await
-            .map_err(|e| AppError::Upstream(format!("qBittorrent add failed: {e}")))?;
+        let add_resp = add_req.send().await.map_err(|e| {
+            AppError::Upstream(format!(
+                "qBittorrent add failed: {}",
+                redact_reqwest_err(&e)
+            ))
+        })?;
 
         let status = add_resp.status();
         let body = add_resp.text().await.unwrap_or_default();
@@ -387,7 +430,12 @@ impl Dispatcher {
             .json(&payload)
             .send()
             .await
-            .map_err(|e| AppError::Upstream(format!("webhook request failed: {e}")))?;
+            .map_err(|e| {
+                AppError::Upstream(format!(
+                    "webhook request failed: {}",
+                    redact_reqwest_err(&e)
+                ))
+            })?;
 
         let status = resp.status();
         if !status.is_success() {

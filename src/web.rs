@@ -171,8 +171,16 @@ impl EntryView {
             PayloadKind::Link => ("LINK", "badge-link", "Open"),
         };
 
-        let download_url = e.download_url.unwrap_or_default();
-        let details_url = e.entry_url.unwrap_or_default();
+        let download_url = e
+            .download_url
+            .as_deref()
+            .and_then(crate::domain::sanitize_download_url)
+            .unwrap_or_default();
+        let details_url = e
+            .entry_url
+            .as_deref()
+            .and_then(crate::domain::sanitize_http_url)
+            .unwrap_or_default();
         let published_rfc3339 = e.published_at.map(|dt| dt.to_rfc3339()).unwrap_or_default();
         let published_human_utc = e
             .published_at

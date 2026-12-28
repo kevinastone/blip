@@ -118,10 +118,7 @@ impl FeedFetcher {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
 
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| FetchError::Network(redact_reqwest_err(&e)))?;
+        let bytes = read_body_limited(resp, MAX_FEED_BODY_BYTES).await?;
 
         let feed = parse_feed_bytes(&bytes).map_err(FetchError::Parse)?;
 
@@ -151,7 +148,44 @@ impl FeedFetcher {
     }
 }
 
-fn redact_reqwest_err(err: &reqwest::Error) -> String {
+const MAX_FEED_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+pub(crate) async fn read_body_limited(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, FetchError> {
+    if let Some(len) = resp.content_length()
+        && len > max_bytes as u64
+    {
+        return Err(FetchError::Network(format!(
+            "response body exceeds {max_bytes} byte limit"
+        )));
+    }
+
+    let initial_cap = resp
+        .content_length()
+        .and_then(|n| usize::try_from(n).ok())
+        .map(|n| n.min(max_bytes).min(256 * 1024))
+        .unwrap_or(0);
+    let mut buf = Vec::with_capacity(initial_cap);
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| FetchError::Network(redact_reqwest_err(&e)))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(FetchError::Network(format!(
+                "response body exceeds {max_bytes} byte limit"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    Ok(buf)
+}
+
+pub(crate) fn redact_reqwest_err(err: &reqwest::Error) -> String {
     if let Some(url) = err.url() {
         let masked = crate::domain::mask_sensitive_url(url.as_str());
         let raw = err.to_string();
@@ -281,7 +315,7 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             .filter(|l| l.rel.as_deref() != Some("enclosure"))
             .collect();
 
-        let (download_url, payload_kind) = resolve_download_payload(
+        let (raw_download_url, raw_payload_kind) = resolve_download_payload(
             attr_magnet,
             infohash.as_deref(),
             &item_title,
@@ -289,6 +323,14 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             &alternate_links,
             extra.and_then(|x| x.link.as_deref()),
         );
+        let download_url = raw_download_url
+            .as_deref()
+            .and_then(crate::domain::sanitize_download_url);
+        let payload_kind = if download_url.is_some() {
+            raw_payload_kind
+        } else {
+            PayloadKind::Link
+        };
 
         let raw_summary = item
             .content
@@ -301,7 +343,9 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             &item.id,
             download_url.as_deref(),
             raw_summary.as_deref(),
-        );
+        )
+        .as_deref()
+        .and_then(crate::domain::sanitize_http_url);
 
         let size_bytes = attr_size.or_else(|| {
             enclosure_candidates
