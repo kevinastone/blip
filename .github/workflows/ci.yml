@@ -4,11 +4,13 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -91,7 +93,7 @@ jobs:
   build-image:
     name: Build Image (${{ matrix.platform }})
     needs: [test, helm]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -149,7 +151,7 @@ jobs:
   publish-manifest:
     name: Publish Multi-Arch Manifest to GHCR
     needs: [build-image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -178,6 +180,8 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
             type=sha
@@ -191,12 +195,16 @@ jobs:
             $(printf "${IMAGE_NAME}@sha256:%s " *)
 
       - name: Inspect published manifest
-        run: docker buildx imagetools inspect "${IMAGE_NAME}:latest"
+        env:
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          PRIMARY_TAG="$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+          docker buildx imagetools inspect "$PRIMARY_TAG"
 
   publish-chart:
     name: Publish Helm Chart to GHCR
-    needs: [test, helm]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [publish-manifest]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -217,5 +225,17 @@ jobs:
 
       - name: Package and push Helm chart to GHCR
         run: |
-          helm package charts/blip --destination /tmp/charts
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            CHART_VERSION="${GITHUB_REF_NAME#v}"
+            APP_VERSION="${CHART_VERSION}"
+          else
+            SHORT_SHA="${GITHUB_SHA::7}"
+            BASE_VERSION="$(awk '/^version:/ {print $2}' charts/blip/Chart.yaml)"
+            CHART_VERSION="${BASE_VERSION}-main.${SHORT_SHA}"
+            APP_VERSION="sha-${SHORT_SHA}"
+          fi
+          helm package charts/blip \
+            --version "${CHART_VERSION}" \
+            --app-version "${APP_VERSION}" \
+            --destination /tmp/charts
           helm push /tmp/charts/*.tgz "oci://${IMAGE_NAME}/charts"
