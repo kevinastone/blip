@@ -529,18 +529,48 @@ impl Store {
                                 .await?;
 
                             inserted_count += 1;
-                        } else if item.seeders.is_some() || item.peers.is_some() {
-                            // Refresh swarm metadata for active entries without disturbing read status
-                            let mut upd = entries::Entity::update_many()
-                                .filter(entries::Column::WatchlistId.eq(watchlist_id))
-                                .filter(entries::Column::Guid.eq(item.guid));
-                            if let Some(s) = item.seeders {
-                                upd = upd.col_expr(entries::Column::Seeders, Expr::value(Some(s)));
+                        } else {
+                            if item.seeders.is_some() || item.peers.is_some() {
+                                // Refresh swarm metadata for active entries without disturbing read status
+                                let mut upd = entries::Entity::update_many()
+                                    .filter(entries::Column::WatchlistId.eq(watchlist_id))
+                                    .filter(entries::Column::Guid.eq(&item.guid));
+                                if let Some(s) = item.seeders {
+                                    upd = upd
+                                        .col_expr(entries::Column::Seeders, Expr::value(Some(s)));
+                                }
+                                if let Some(p) = item.peers {
+                                    upd =
+                                        upd.col_expr(entries::Column::Peers, Expr::value(Some(p)));
+                                }
+                                upd.exec(&txn).await?;
                             }
-                            if let Some(p) = item.peers {
-                                upd = upd.col_expr(entries::Column::Peers, Expr::value(Some(p)));
+
+                            if let Some(ref entry_url) = item.entry_url {
+                                entries::Entity::update_many()
+                                    .filter(entries::Column::WatchlistId.eq(watchlist_id))
+                                    .filter(entries::Column::Guid.eq(&item.guid))
+                                    .filter(entries::Column::EntryUrl.is_null())
+                                    .col_expr(
+                                        entries::Column::EntryUrl,
+                                        Expr::value(Some(entry_url.clone())),
+                                    )
+                                    .exec(&txn)
+                                    .await?;
                             }
-                            upd.exec(&txn).await?;
+
+                            if let Some(ref summary) = item.summary {
+                                entries::Entity::update_many()
+                                    .filter(entries::Column::WatchlistId.eq(watchlist_id))
+                                    .filter(entries::Column::Guid.eq(&item.guid))
+                                    .filter(entries::Column::Summary.is_null())
+                                    .col_expr(
+                                        entries::Column::Summary,
+                                        Expr::value(Some(summary.clone())),
+                                    )
+                                    .exec(&txn)
+                                    .await?;
+                            }
                         }
                     }
                 }

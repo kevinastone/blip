@@ -1319,3 +1319,115 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
         "href=\"/?status=unread&amp;watchlist_id={id}&amp;q=ubuntu\""
     )));
 }
+
+#[tokio::test]
+async fn entry_url_backfill_on_repoll_preserves_read_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("backfill.db");
+
+    let mut cfg = AppConfig::default();
+    cfg.database.url = format!("sqlite://{}?mode=rwc", db_path.display());
+    cfg.polling.enabled = false;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .unwrap();
+
+    let wl = store
+        .create_watchlist(blip::store::NewWatchlistRow {
+            title: "Knaben".to_string(),
+            feed_url: "https://rss.knaben.org/test".to_string(),
+            site_url: None,
+            tag: None,
+            poll_interval_secs: None,
+            enabled: true,
+            managed_by_config: false,
+        })
+        .await
+        .unwrap();
+
+    let now = chrono::Utc::now();
+    let initial = blip::domain::NewEntry {
+        guid: "knaben-1".to_string(),
+        title: "Ubuntu 24.04".to_string(),
+        entry_url: None,
+        download_url: Some(
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string(),
+        ),
+        payload_kind: PayloadKind::Magnet,
+        size_bytes: None,
+        seeders: Some(10),
+        peers: Some(2),
+        category: None,
+        infohash: None,
+        summary: Some("Source: https://rss.knaben.org//3000000".to_string()),
+        published_at: Some(now),
+    };
+
+    let inserted = store
+        .record_poll_outcome(
+            wl.id,
+            blip::domain::PollOutcome::Success {
+                discovered_title: None,
+                site_url: None,
+                etag: None,
+                last_modified: None,
+                entries: vec![initial.clone()],
+                polled_at: now,
+                next_poll_at: now,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(inserted, 1);
+
+    let page = store
+        .list_entries(&EntryFilter {
+            status: EntryStatusFilter::All,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let entry_id = page.entries[0].id;
+    assert!(page.entries[0].entry_url.is_none());
+
+    // Mark entry as read before backfill
+    store
+        .update_entry(
+            entry_id,
+            blip::domain::UpdateEntryInput {
+                is_read: Some(true),
+                is_starred: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Re-poll same GUID now with entry_url populated
+    let mut updated_item = initial;
+    updated_item.entry_url = Some("https://rss.knaben.org//3000000".to_string());
+    let inserted_again = store
+        .record_poll_outcome(
+            wl.id,
+            blip::domain::PollOutcome::Success {
+                discovered_title: None,
+                site_url: None,
+                etag: None,
+                last_modified: None,
+                entries: vec![updated_item],
+                polled_at: now,
+                next_poll_at: now,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(inserted_again, 0);
+
+    let refreshed = store.get_entry(entry_id).await.unwrap().unwrap();
+    assert_eq!(
+        refreshed.entry_url.as_deref(),
+        Some("https://rss.knaben.org//3000000")
+    );
+    assert!(refreshed.is_read);
+    assert!(refreshed.is_starred);
+}
