@@ -204,7 +204,7 @@ jobs:
   publish-chart:
     name: Publish Helm Chart to GHCR
     needs: [publish-manifest]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -225,17 +225,9 @@ jobs:
 
       - name: Package and push Helm chart to GHCR
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            CHART_VERSION="${GITHUB_REF_NAME#v}"
-            APP_VERSION="${CHART_VERSION}"
-          else
-            SHORT_SHA="${GITHUB_SHA::7}"
-            BASE_VERSION="$(awk '/^version:/ {print $2}' charts/blip/Chart.yaml)"
-            CHART_VERSION="${BASE_VERSION}-main.${SHORT_SHA}"
-            APP_VERSION="sha-${SHORT_SHA}"
-          fi
+          VERSION="${GITHUB_REF_NAME#v}"
           helm package charts/blip \
-            --version "${CHART_VERSION}" \
-            --app-version "${APP_VERSION}" \
+            --version "${VERSION}" \
+            --app-version "${VERSION}" \
             --destination /tmp/charts
           helm push /tmp/charts/*.tgz "oci://${IMAGE_NAME}/charts"
