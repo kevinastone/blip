@@ -117,6 +117,14 @@
               <button
                 type="button"
                 class="btn btn-sm"
+                data-action="edit-watchlist"
+                data-watchlist-id="{{ wl.id }}"
+                {% if wl.managed_by_config %}disabled title="Edit in declarative config file"{% endif %}
+              >Edit</button>
+
+              <button
+                type="button"
+                class="btn btn-sm"
                 data-action="toggle-watchlist"
                 data-watchlist-id="{{ wl.id }}"
                 data-next-enabled="{% if wl.enabled %}false{% else %}true{% endif %}"
@@ -134,6 +142,37 @@
             </div>
           </td>
         </tr>
+        {% if !strict_mode && !wl.managed_by_config %}
+        <tr class="edit-row" data-edit-row-for="{{ wl.id }}" hidden>
+          <td colspan="6">
+            <form class="watchlist-edit-form" data-watchlist-id="{{ wl.id }}">
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="edit-title-{{ wl.id }}">Title</label>
+                  <input type="text" id="edit-title-{{ wl.id }}" name="title" value="{{ wl.title }}" required>
+                </div>
+                <div class="form-field">
+                  <label for="edit-tag-{{ wl.id }}">Tag (optional)</label>
+                  <input type="text" id="edit-tag-{{ wl.id }}" name="tag" value="{{ wl.tag }}" placeholder="tv, movies, isos…">
+                </div>
+                <div class="form-field">
+                  <label for="edit-interval-{{ wl.id }}">Poll Override (secs)</label>
+                  <input type="number" id="edit-interval-{{ wl.id }}" name="poll_interval_secs" min="30" value="{{ wl.poll_interval_value }}" placeholder="Inherit ({{ default_poll_interval_secs }}s)">
+                </div>
+                <div class="form-field">
+                  <label for="edit-url-{{ wl.id }}">Replace Feed URL (optional)</label>
+                  <input type="url" id="edit-url-{{ wl.id }}" name="feed_url" value="" placeholder="Leave blank to keep current URL">
+                </div>
+              </div>
+              <div class="form-actions" style="align-items:center;">
+                <button type="submit" class="btn btn-sm btn-primary">Save Changes</button>
+                <button type="button" class="btn btn-sm" data-action="cancel-edit-watchlist" data-watchlist-id="{{ wl.id }}">Cancel</button>
+                <span class="status-err edit-error" hidden></span>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endif %}
         {% endfor %}
       </tbody>
     </table>

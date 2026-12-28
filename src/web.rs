@@ -250,6 +250,7 @@ struct WatchlistView {
     masked_url: String,
     tag: String,
     interval_label: String,
+    poll_interval_value: String,
     enabled: bool,
     managed_by_config: bool,
     has_polled: bool,
@@ -263,6 +264,10 @@ impl From<Watchlist> for WatchlistView {
     fn from(w: Watchlist) -> Self {
         let masked_url = w.masked_feed_url();
         let interval_label = w.interval_human();
+        let poll_interval_value = w
+            .poll_interval_secs
+            .map(|s| s.to_string())
+            .unwrap_or_default();
         let last_polled_label = w.last_polled_relative();
         let has_polled = w.last_polled_at.is_some();
 
@@ -272,6 +277,7 @@ impl From<Watchlist> for WatchlistView {
             masked_url,
             tag: w.tag.unwrap_or_default(),
             interval_label,
+            poll_interval_value,
             enabled: w.enabled,
             managed_by_config: w.managed_by_config,
             has_polled,

@@ -109,11 +109,22 @@ pub struct CreateWatchlistInput {
 pub struct UpdateWatchlistInput {
     pub title: Option<String>,
     pub feed_url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub site_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub tag: Option<Option<String>>,
     /// `Some(None)` clears custom override back to global default; `Some(Some(v))` sets override.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub poll_interval_secs: Option<Option<i32>>,
     pub enabled: Option<bool>,
+}
+
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

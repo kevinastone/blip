@@ -1199,3 +1199,93 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
         .unwrap();
     assert_eq!(disabled_resp.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("edit.db");
+
+    let mut cfg = AppConfig::default();
+    cfg.database.url = format!("sqlite://{}?mode=rwc", db_path.display());
+    cfg.polling.enabled = false;
+    cfg.polling.default_interval_secs = 1800;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .unwrap();
+    let fetcher = FeedFetcher::new(&cfg.http).unwrap();
+    let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
+    let poller = blip::poller::PollerHandle::new();
+    let svc = AppService::new(store, fetcher, dispatcher, poller, Arc::new(cfg));
+    let app = build_router(svc);
+
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/watchlists")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"title":"Initial Feed","tag":"tv","poll_interval_secs":600,"feed_url":"https://indexer.example/rss?apikey=secret99"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let created: serde_json::Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let id = created["id"].as_i64().unwrap();
+
+    // Watchlists page renders the inline edit form without leaking the raw secret URL
+    let page_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/watchlists")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page_resp.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        page_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains(r#"data-action="edit-watchlist""#));
+    assert!(html.contains(r#"class="watchlist-edit-form""#));
+    assert!(html.contains(r#"value="600""#));
+    assert!(!html.contains("secret99"));
+
+    // PATCH with null clears tag and resets poll_interval_secs back to global default
+    let patch_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/watchlists/{id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"title":"Renamed Feed","tag":null,"poll_interval_secs":null}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patch_resp.status(), StatusCode::OK);
+    let updated: serde_json::Value =
+        serde_json::from_slice(&patch_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(updated["title"], "Renamed Feed");
+    assert!(updated["tag"].is_null());
+    assert!(updated["poll_interval_secs"].is_null());
+    assert_eq!(updated["effective_poll_interval_secs"], 1800);
+}

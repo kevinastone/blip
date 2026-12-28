@@ -285,6 +285,34 @@
       return;
     }
 
+    if (action === "edit-watchlist") {
+      ev.preventDefault();
+      const id = target.dataset.watchlistId;
+      const editRow = document.querySelector(`tr[data-edit-row-for="${id}"]`);
+      if (!editRow) return;
+      const willShow = editRow.hidden;
+      editRow.hidden = !willShow;
+      if (willShow) {
+        const titleInput = editRow.querySelector("input[name='title']");
+        if (titleInput) titleInput.focus();
+      }
+      return;
+    }
+
+    if (action === "cancel-edit-watchlist") {
+      ev.preventDefault();
+      const id = target.dataset.watchlistId;
+      const editRow = document.querySelector(`tr[data-edit-row-for="${id}"]`);
+      if (!editRow) return;
+      editRow.hidden = true;
+      const errEl = editRow.querySelector(".edit-error");
+      if (errEl) {
+        errEl.textContent = "";
+        errEl.hidden = true;
+      }
+      return;
+    }
+
     if (action === "delete-watchlist") {
       ev.preventDefault();
       const id = target.dataset.watchlistId;
@@ -456,6 +484,64 @@
         ev.preventDefault();
         window.open(link.href, "_blank", "noopener");
       }
+    }
+  });
+
+  document.addEventListener("submit", async (ev) => {
+    const form = ev.target.closest("form.watchlist-edit-form");
+    if (!form) return;
+    ev.preventDefault();
+
+    const id = form.dataset.watchlistId;
+    const submitBtn = form.querySelector("button[type='submit']");
+    const errEl = form.querySelector(".edit-error");
+    if (errEl) {
+      errEl.textContent = "";
+      errEl.hidden = true;
+    }
+
+    const title = form.querySelector("input[name='title']")?.value.trim() || "";
+    const tagRaw = form.querySelector("input[name='tag']")?.value.trim() || "";
+    const intervalRaw = form.querySelector("input[name='poll_interval_secs']")?.value.trim() || "";
+    const feedUrlRaw = form.querySelector("input[name='feed_url']")?.value.trim() || "";
+
+    const payload = {
+      title,
+      tag: tagRaw ? tagRaw : null,
+      poll_interval_secs: intervalRaw ? Number(intervalRaw) : null,
+    };
+    if (feedUrlRaw) {
+      payload.feed_url = feedUrlRaw;
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const resp = await fetch(`/api/v1/watchlists/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (resp.ok) {
+        window.location.reload();
+        return;
+      }
+      let msg = "Failed to update watchlist";
+      try {
+        const data = await resp.json();
+        if (data?.error?.message) msg = data.error.message;
+      } catch (_) {}
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.hidden = false;
+      }
+    } catch (e) {
+      console.error("update watchlist failed", e);
+      if (errEl) {
+        errEl.textContent = "Network error while saving changes";
+        errEl.hidden = false;
+      }
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 })();
