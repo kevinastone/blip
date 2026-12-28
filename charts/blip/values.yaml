@@ -71,8 +71,7 @@ secretTargets: []
   #   name: qBittorrent
   #   kind: qbittorrent
   #   url: http://qbittorrent.media.svc:8080
-  #   username: admin
-  #   password: replace-me
+  #   api_key: "${QBIT_API_KEY}" # qBittorrent >= v5.2.0 (or use username/password for older versions)
   #   auto_mark_read: true
 
 # Names of existing Kubernetes Secrets (e.g. from SOPS / ExternalSecrets / SealedSecrets)

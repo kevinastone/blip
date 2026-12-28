@@ -220,7 +220,14 @@ impl Dispatcher {
             .build()
             .map_err(|e| AppError::Internal(e.into()))?;
 
-        if let Some(ref username) = target.username
+        let api_key = target
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if api_key.is_none()
+            && let Some(ref username) = target.username
             && !username.trim().is_empty()
         {
             let login_url = format!("{base_url}/api/v2/auth/login");
@@ -292,10 +299,14 @@ impl Dispatcher {
         }
 
         let add_url = format!("{base_url}/api/v2/torrents/add");
-        let add_resp = qbit_client
+        let mut add_req = qbit_client
             .post(&add_url)
             .header(REFERER, base_url)
-            .multipart(form)
+            .multipart(form);
+        if let Some(key) = api_key {
+            add_req = add_req.bearer_auth(key);
+        }
+        let add_resp = add_req
             .send()
             .await
             .map_err(|e| AppError::Upstream(format!("qBittorrent add failed: {e}")))?;

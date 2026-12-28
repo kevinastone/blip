@@ -75,8 +75,10 @@ targets: []
   #   name: "qBittorrent"
   #   kind: "qbittorrent"
   #   url: "http://qbittorrent.media.svc:8080"
-  #   username: "${QBIT_USERNAME}"
-  #   password: "${QBIT_PASSWORD}"
+  #   api_key: "${QBIT_API_KEY}"   # qBittorrent >= v5.2.0 (Authorization: Bearer qbt_...)
+  #   # Or for older qBittorrent (< v5.2.0), use username + password instead:
+  #   # username: "${QBIT_USERNAME}"
+  #   # password: "${QBIT_PASSWORD}"
   #   category: "torrents"
   #   tags: ["blip"]
   #   paused: false
