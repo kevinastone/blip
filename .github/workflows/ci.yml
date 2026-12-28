@@ -109,7 +109,7 @@ jobs:
   build-image:
     name: Build Image (${{ matrix.platform }})
     needs: [test, helm]
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_call' && inputs.version != '')
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || inputs.version != ''
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -168,7 +168,7 @@ jobs:
   publish-manifest:
     name: Publish Multi-Arch Manifest to GHCR
     needs: [build-image]
-    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_call' && inputs.version != '')
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -223,7 +223,7 @@ jobs:
   publish-chart:
     name: Publish Helm Chart to GHCR
     needs: [publish-manifest]
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_call' && inputs.version != '')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
