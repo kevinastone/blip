@@ -182,16 +182,6 @@ impl EntryView {
             .entry_url
             .as_deref()
             .and_then(crate::domain::sanitize_http_url)
-            .or_else(|| {
-                e.summary
-                    .as_deref()
-                    .and_then(|s| {
-                        let dl = (!download_url.is_empty()).then_some(download_url.as_str());
-                        crate::feeds::extract_first_web_url(s, dl)
-                    })
-                    .as_deref()
-                    .and_then(crate::domain::sanitize_http_url)
-            })
             .unwrap_or_default();
         let published_rfc3339 = e.published_at.map(|dt| dt.to_rfc3339()).unwrap_or_default();
         let published_human_utc = e

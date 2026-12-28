@@ -549,7 +549,7 @@ fn resolve_entry_details_url(
     None
 }
 
-pub(crate) fn extract_first_web_url(raw: &str, download_url: Option<&str>) -> Option<String> {
+fn extract_first_web_url(raw: &str, download_url: Option<&str>) -> Option<String> {
     let re = regex::Regex::new(r#"https?://[^\s"'<>()]+[^\s"'<>().,;:]"#).ok()?;
     for m in re.find_iter(raw) {
         let candidate = m.as_str();
