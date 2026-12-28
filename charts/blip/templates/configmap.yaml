@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "blip.fullname" . }}-config
+  labels:
+    {{- include "blip.labels" . | nindent 4 }}
+data:
+  10-settings.yaml: |
+    server:
+      bind_addr: {{ printf "0.0.0.0:%v" .Values.service.containerPort | quote }}
+      log_format: {{ .Values.config.logFormat | quote }}
+    database:
+      max_connections: {{ .Values.database.maxConnections }}
+      min_connections: {{ .Values.database.minConnections }}
+    polling:
+      enabled: {{ .Values.config.polling.enabled }}
+      default_interval_secs: {{ .Values.config.polling.defaultIntervalSecs }}
+      tick_secs: {{ .Values.config.polling.tickSecs }}
+      concurrency: {{ .Values.config.polling.concurrency }}
+      jitter_ratio: {{ .Values.config.polling.jitterRatio }}
+      max_backoff_secs: {{ .Values.config.polling.maxBackoffSecs }}
+    http:
+      timeout_secs: {{ .Values.config.http.timeoutSecs }}
+      {{- if .Values.config.http.userAgent }}
+      user_agent: {{ .Values.config.http.userAgent | quote }}
+      {{- end }}
+    retention:
+      enabled: {{ .Values.config.retention.enabled }}
+      prune_read_after_days: {{ .Values.config.retention.pruneReadAfterDays }}
+      sweep_interval_secs: {{ .Values.config.retention.sweepIntervalSecs }}
+    reconcile:
+      mode: {{ .Values.config.reconcile.mode | quote }}
+    {{- with .Values.config.watchlists }}
+    watchlists:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}

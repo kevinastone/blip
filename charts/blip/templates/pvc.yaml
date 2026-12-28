@@ -1,0 +1,22 @@
+{{- $usesPostgres := or .Values.cnpg.enabled (ne .Values.database.existingSecret.name "") (ne .Values.database.url "") -}}
+{{- if and (not $usesPostgres) .Values.sqlite.persistence.enabled (eq .Values.sqlite.persistence.existingClaim "") -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "blip.fullname" . }}-data
+  labels:
+    {{- include "blip.labels" . | nindent 4 }}
+  {{- with .Values.sqlite.persistence.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.sqlite.persistence.accessModes | nindent 4 }}
+  {{- if .Values.sqlite.persistence.storageClass }}
+  storageClassName: {{ .Values.sqlite.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.sqlite.persistence.size | quote }}
+{{- end }}

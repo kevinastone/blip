@@ -64,11 +64,24 @@ See [`blip.example.yaml`](./blip.example.yaml) for all options.
 | `PATCH /api/v1/entries/{id}` | Update `is_read` / `is_starred` |
 | `POST /api/v1/entries/mark-read` | Bulk mark read (`entry_ids`, `watchlist_id`, `tag`, `query`, `before_id`) |
 
-## Kubernetes & CloudNativePG Deployment
+## Kubernetes & CloudNativePG Deployment (Helm)
 
-Ready-to-use Kustomize manifests live in [`deploy/k8s/`](./deploy/k8s/):
+A full Helm chart lives in [`charts/blip/`](./charts/blip/):
 
-- [`cnpg-cluster.example.yaml`](./deploy/k8s/cnpg-cluster.example.yaml): Example CloudNativePG `Cluster` (`blip-db`), which automatically provisions the `blip-db-app` Secret with a `uri` key.
-- [`configmap.yaml`](./deploy/k8s/configmap.yaml): Declarative `/etc/blip/blip.yaml`.
-- [`deployment.yaml`](./deploy/k8s/deployment.yaml): Non-root, read-only rootfs `Deployment` wiring `DATABASE_URL` from `blip-db-app`.
-- [`service.yaml`](./deploy/k8s/service.yaml): ClusterIP service ready to expose behind your ingress auth gateway.
+```bash
+# Install pointing at an existing CloudNativePG `<cluster>-app` Secret and an external watchlists Secret
+helm upgrade --install blip ./charts/blip \
+  --namespace media --create-namespace \
+  --set database.existingSecret.name=blip-db-app \
+  --set 'extraConfigSecrets[0].name=blip-watchlists'
+
+# Or provision a dedicated CloudNativePG `Cluster` custom resource alongside blip
+helm upgrade --install blip ./charts/blip \
+  --namespace media --create-namespace \
+  --set cnpg.enabled=true
+```
+
+Key [`values.yaml`](./charts/blip/values.yaml) features:
+- **Database modes**: Existing CNPG/Postgres Secret (`database.existingSecret`), chart-managed CloudNativePG `Cluster` (`cnpg.enabled: true`), or SQLite PVC (`sqlite.persistence.enabled: true`, auto-switching Deployment strategy to `Recreate`).
+- **Declarative `conf.d` projection**: Projects [`configmap.yaml`](./charts/blip/templates/configmap.yaml) (`10-settings.yaml`), optional `secretWatchlists` (`20-watchlists.yaml`), and any `extraConfigSecrets` (ExternalSecrets / SOPS / SealedSecrets) into `/etc/blip/conf.d`.
+- **Ingress & Gateway API**: Optional `ingress.enabled` and `httpRoute.enabled` (`gateway.networking.k8s.io/v1`).

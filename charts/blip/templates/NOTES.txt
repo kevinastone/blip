@@ -1,0 +1,17 @@
+blip ({{ .Chart.AppVersion }}) has been deployed!
+
+Database backend:
+{{- if .Values.cnpg.enabled }}
+  - Dedicated CloudNativePG Cluster: {{ include "blip.cnpgClusterName" . }} (secret {{ include "blip.cnpgClusterName" . }}-app)
+{{- else if .Values.database.existingSecret.name }}
+  - External Secret: {{ .Values.database.existingSecret.name }} (key: {{ .Values.database.existingSecret.key | default "uri" }})
+{{- else if .Values.database.url }}
+  - Custom DATABASE_URL
+{{- else if .Values.sqlite.persistence.enabled }}
+  - SQLite with PersistentVolumeClaim ({{ .Values.sqlite.persistence.existingClaim | default (printf "%s-data" (include "blip.fullname" .)) }})
+{{- else }}
+  - SQLite with ephemeral emptyDir (enable `cnpg.enabled`, `database.existingSecret.name`, or `sqlite.persistence.enabled` for persistent storage)
+{{- end }}
+
+Service endpoint inside cluster:
+  http://{{ include "blip.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}

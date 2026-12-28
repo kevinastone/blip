@@ -1,0 +1,16 @@
+apiVersion: v2
+name: blip
+description: Declarative self-hosted RSS/Atom media release watchlist reader
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/kevinastone/blip
+sources:
+  - https://github.com/kevinastone/blip
+keywords:
+  - rss
+  - atom
+  - torznab
+  - newznab
+  - watchlist
+  - homelab

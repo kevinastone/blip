@@ -57,9 +57,35 @@ jobs:
           TEST_POSTGRES_URL: postgres://blip:blip@127.0.0.1:5432/blip
         run: cargo test --locked
 
+  helm:
+    name: Lint & Render Helm Chart
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint chart
+        run: helm lint charts/blip --strict
+
+      - name: Render chart permutations (CNPG, existingSecret, SQLite PVC, Ingress, HTTPRoute)
+        run: |
+          helm template blip charts/blip > /dev/null
+          helm template blip charts/blip --set cnpg.enabled=true > /dev/null
+          helm template blip charts/blip \
+            --set database.existingSecret.name=cnpg-app \
+            --set 'extraConfigSecrets[0].name=blip-watchlists' \
+            --set ingress.enabled=true \
+            --set httpRoute.enabled=true > /dev/null
+          helm template blip charts/blip --set sqlite.persistence.enabled=true > /dev/null
+
   build-image:
     name: Build Image (${{ matrix.platform }})
-    needs: [test]
+    needs: [test, helm]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     permissions:
