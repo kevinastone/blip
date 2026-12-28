@@ -210,6 +210,57 @@ readinessProbe:
   initialDelaySeconds: 3
   periodSeconds: 10
 
+# Optional Kubernetes NetworkPolicy (`networking.k8s.io/v1`).
+# Disabled by default; enable on clusters with a NetworkPolicy-enforcing CNI (Cilium, Calico, etc.).
+networkPolicy:
+  enabled: false
+  # Optional list of NetworkPolicyPeer entries allowed to reach blip's HTTP port.
+  # Empty allows any pod to reach containerPort (8080).
+  ingressFrom: []
+    # - namespaceSelector:
+    #     matchLabels:
+    #       kubernetes.io/metadata.name: gateway-system
+  # Additional raw NetworkPolicyIngressRule entries.
+  extraIngress: []
+  # DNS egress rule (UDP/TCP 53).
+  dns:
+    enabled: true
+    # Restricts DNS egress to a specific namespace (set to {} to allow any DNS endpoint).
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    # Optional explicit NetworkPolicyPeer list (overrides namespaceSelector when set).
+    to: []
+  # Allows polling public RSS/Atom feeds while blocking RFC1918, CGNAT, and link-local/metadata SSRF.
+  publicEgress:
+    enabled: true
+    ports:
+      - 80
+      - 443
+    exceptCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10
+    ipv6:
+      enabled: false
+      exceptCidrs:
+        - fc00::/7
+        - fe80::/10
+  # Raw NetworkPolicyEgressRule entries for internal services (external CNPG, SABnzbd, qBittorrent, Prowlarr, etc.).
+  extraEgress: []
+    # - to:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: media
+    #       podSelector:
+    #         matchLabels:
+    #           app.kubernetes.io/name: sabnzbd
+    #   ports:
+    #     - protocol: TCP
+    #       port: 8080
+
 nodeSelector: {}
 tolerations: []
 affinity: {}

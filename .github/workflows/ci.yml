@@ -82,12 +82,13 @@ jobs:
       - name: Render chart permutations (CNPG, existingSecret, SQLite PVC, Ingress, HTTPRoute)
         run: |
           helm template blip charts/blip > /dev/null
-          helm template blip charts/blip --set cnpg.enabled=true > /dev/null
+          helm template blip charts/blip --set cnpg.enabled=true --set networkPolicy.enabled=true > /dev/null
           helm template blip charts/blip \
             --set database.existingSecret.name=cnpg-app \
             --set 'extraConfigSecrets[0].name=blip-watchlists' \
             --set ingress.enabled=true \
-            --set httpRoute.enabled=true > /dev/null
+            --set httpRoute.enabled=true \
+            --set networkPolicy.enabled=true > /dev/null
           helm template blip charts/blip --set sqlite.persistence.enabled=true > /dev/null
 
   build-image:
