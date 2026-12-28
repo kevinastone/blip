@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/kevinastone/blip/compare/v0.1.5...v0.1.6) (2026-12-28)
+
+
+### Bug Fixes
+
+* **ci:** prevent push runs on main from evicting pending workflow runs ([cb36aa0](https://github.com/kevinastone/blip/commit/cb36aa012db9966e87cb3334de9463e6dc0a7d2f))
+
 ## [0.1.5](https://github.com/kevinastone/blip/compare/v0.1.4...v0.1.5) (2026-12-28)
 
 
