@@ -215,7 +215,8 @@ readinessProbe:
 networkPolicy:
   enabled: false
   # Optional list of NetworkPolicyPeer entries allowed to reach blip's HTTP port.
-  # Empty allows any pod to reach containerPort (8080).
+  # When both `ingressFrom` and `extraIngress` are empty, `Ingress` is omitted from
+  # `policyTypes` so external/namespace NetworkPolicies remain in full control.
   ingressFrom: []
     # - namespaceSelector:
     #     matchLabels:
