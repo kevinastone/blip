@@ -101,6 +101,8 @@ struct EntriesTemplate {
     has_next: bool,
     prev_url: String,
     next_url: String,
+    unread_url: String,
+    all_url: String,
 }
 
 #[derive(Template)]
@@ -374,6 +376,8 @@ async fn entries_page(
 
     let prev_url = build_entries_url(&filter, prev_offset);
     let next_url = build_entries_url(&filter, next_offset);
+    let unread_url = build_status_toggle_url(&filter, EntryStatusFilter::Unread, default_sort);
+    let all_url = build_status_toggle_url(&filter, EntryStatusFilter::All, default_sort);
 
     let has_active_filters = watchlist_id.is_some()
         || tag.is_some()
@@ -402,7 +406,34 @@ async fn entries_page(
         has_next,
         prev_url,
         next_url,
+        unread_url,
+        all_url,
     }))
+}
+
+fn build_status_toggle_url(
+    filter: &EntryFilter,
+    target_status: EntryStatusFilter,
+    default_sort: EntrySortOrder,
+) -> String {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    ser.append_pair("status", target_status.as_str());
+    if filter.starred_only {
+        ser.append_pair("starred", "true");
+    }
+    if let Some(wl_id) = filter.watchlist_id {
+        ser.append_pair("watchlist_id", &wl_id.to_string());
+    }
+    if let Some(ref t) = filter.tag {
+        ser.append_pair("tag", t);
+    }
+    if let Some(ref q) = filter.query {
+        ser.append_pair("q", q);
+    }
+    if filter.sort != default_sort {
+        ser.append_pair("sort", filter.sort.as_str());
+    }
+    format!("/?{}", ser.finish())
 }
 
 fn build_entries_url(filter: &EntryFilter, offset: u64) -> String {

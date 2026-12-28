@@ -544,4 +544,11 @@
       if (submitBtn) submitBtn.disabled = false;
     }
   });
+
+  document.addEventListener("change", (ev) => {
+    const el = ev.target.closest("[data-auto-submit]");
+    if (el && el.form) {
+      el.form.submit();
+    }
+  });
 })();

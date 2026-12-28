@@ -1268,6 +1268,7 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
 
     // PATCH with null clears tag and resets poll_interval_secs back to global default
     let patch_resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("PATCH")
@@ -1288,4 +1289,33 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
     assert!(updated["tag"].is_null());
     assert!(updated["poll_interval_secs"].is_null());
     assert_eq!(updated["effective_poll_interval_secs"], 1800);
+
+    // Filtered entries view renders Unread/All toggle preserving watchlist_id and q
+    let filtered_resp = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/?status=unread&watchlist_id={id}&q=ubuntu"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered_resp.status(), StatusCode::OK);
+    let filtered_html = String::from_utf8(
+        filtered_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let normalized_html = filtered_html.replace("&#38;", "&amp;");
+    assert!(normalized_html.contains(&format!(
+        "href=\"/?status=all&amp;watchlist_id={id}&amp;q=ubuntu\""
+    )));
+    assert!(normalized_html.contains(&format!(
+        "href=\"/?status=unread&amp;watchlist_id={id}&amp;q=ubuntu\""
+    )));
 }

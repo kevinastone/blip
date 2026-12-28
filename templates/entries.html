@@ -2,6 +2,11 @@
 
 {% block content %}
 <div class="toolbar">
+  <div class="segmented-toggle" role="group" aria-label="Read status filter">
+    <a href="{{ unread_url }}" class="seg-btn {% if status_param == "unread" %}active{% endif %}">Unread</a>
+    <a href="{{ all_url }}" class="seg-btn {% if status_param != "unread" %}active{% endif %}">All</a>
+  </div>
+
   <form class="filter-form" method="get" action="/">
     <input type="hidden" name="status" value="{{ status_param }}">
     {% if starred_only %}
@@ -17,7 +22,7 @@
       aria-label="Search releases"
     >
 
-    <select name="watchlist_id" aria-label="Filter by watchlist" onchange="this.form.submit()">
+    <select name="watchlist_id" aria-label="Filter by watchlist" data-auto-submit="true">
       <option value="">All watchlists</option>
       {% for wl in watchlists %}
       <option value="{{ wl.id }}" {% if selected_watchlist_id == wl.id %}selected{% endif %}>
@@ -27,7 +32,7 @@
     </select>
 
     {% if !tags.is_empty() %}
-    <select name="tag" aria-label="Filter by tag" onchange="this.form.submit()">
+    <select name="tag" aria-label="Filter by tag" data-auto-submit="true">
       <option value="">All tags</option>
       {% for t in tags %}
       <option value="{{ t }}" {% if selected_tag == t.as_str() %}selected{% endif %}>{{ t }}</option>
@@ -35,7 +40,7 @@
     </select>
     {% endif %}
 
-    <select name="sort" aria-label="Sort order" onchange="this.form.submit()">
+    <select name="sort" aria-label="Sort order" data-auto-submit="true">
       <option value="newest" {% if selected_sort == "newest" %}selected{% endif %}>Newest first</option>
       <option value="oldest" {% if selected_sort == "oldest" %}selected{% endif %}>Oldest first</option>
       <option value="discovered_newest" {% if selected_sort == "discovered_newest" %}selected{% endif %}>Recently discovered</option>
@@ -71,6 +76,9 @@
       <p><a href="/watchlists" class="btn btn-primary">Add your first RSS watchlist</a></p>
     {% else %}
       <p>No matching entries in this view.</p>
+      {% if status_param == "unread" %}
+      <p><a href="{{ all_url }}" class="btn">Show all entries</a></p>
+      {% endif %}
     {% endif %}
   </div>
 </div>
