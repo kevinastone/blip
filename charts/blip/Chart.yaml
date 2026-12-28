@@ -2,8 +2,8 @@ apiVersion: v2
 name: blip
 description: Declarative self-hosted RSS/Atom media release watchlist reader
 type: application
-version: 0.1.4
-appVersion: 0.1.4
+version: 0.1.5
+appVersion: 0.1.5
 home: https://github.com/kevinastone/blip
 sources:
   - https://github.com/kevinastone/blip
