@@ -6,6 +6,7 @@ WORKDIR /app
 # Cache dependency compilation
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src && \
+    touch src/lib.rs && \
     echo "fn main() {}" > src/main.rs && \
     cargo build --release --locked && \
     rm -rf src
@@ -14,7 +15,7 @@ RUN mkdir -p src && \
 COPY src ./src
 COPY templates ./templates
 COPY static ./static
-RUN touch src/main.rs && cargo build --release --locked
+RUN touch src/lib.rs src/main.rs && cargo build --release --locked --bin blip
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 
