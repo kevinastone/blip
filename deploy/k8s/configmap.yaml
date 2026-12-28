@@ -3,13 +3,12 @@ kind: ConfigMap
 metadata:
   name: blip-config
 data:
-  blip.yaml: |
+  10-settings.yaml: |
     server:
       bind_addr: "0.0.0.0:8080"
       log_format: "json"
 
     database:
-      url: "${DATABASE_URL}"
       max_connections: 10
       min_connections: 1
 
@@ -29,9 +28,3 @@ data:
     reconcile:
       # Use "strict" for pure GitOps watchlist management, or "merge" to allow UI/API additions too
       mode: "merge"
-
-    watchlists: []
-      # - title: "Knaben Search"
-      #   url: "https://knaben.org/rss/..."
-      #   tag: "releases"
-      #   enabled: true

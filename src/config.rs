@@ -3,6 +3,8 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use figment::Figment;
+use figment::providers::{Env, Format, Json, Serialized, Toml};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +128,7 @@ pub enum ReconcileMode {
     /// Upsert watchlists declared in config while preserving API/UI-added watchlists.
     #[default]
     Merge,
-    /// Config file is the strict single source of truth; delete DB watchlists not in config.
+    /// Config sources are the strict single source of truth; delete DB watchlists not declared.
     Strict,
 }
 
@@ -145,7 +147,7 @@ pub struct ReconcileConfig {
     pub mode: ReconcileMode,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclarativeWatchlist {
     pub url: String,
     pub title: Option<String>,
@@ -162,55 +164,55 @@ fn default_true() -> bool {
 }
 
 impl AppConfig {
-    /// Loads configuration from an optional YAML/TOML file (`--config <path>` or `BLIP_CONFIG`),
-    /// interpolates `${ENV_VAR}` / `${ENV_VAR:-default}` placeholders in string fields,
-    /// and applies explicit environment variable overrides.
+    /// Assembles configuration across multiple layered sources using `Figment`:
+    /// 1. Application struct defaults
+    /// 2. Zero or more config files / `conf.d` directories (`--config`, `BLIP_CONFIG`, or default paths),
+    ///    combined via `admerge` so dictionaries deep-merge, later scalars override earlier ones,
+    ///    and `watchlists` arrays concatenate across `ConfigMap` + `Secret` files
+    /// 3. Hierarchical `BLIP__<SECTION>__<KEY>` environment variables (e.g. `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`)
+    /// 4. Top-level convenience environment aliases (`DATABASE_URL`, `BIND_ADDR`, `LOG_FORMAT`, `BLIP_WATCHLISTS`, etc.)
+    /// 5. `${VAR}` / `${VAR:-default}` placeholder expansion inside string fields
     pub fn load() -> anyhow::Result<Self> {
-        let config_path = resolve_config_path_from_args_or_env()?;
-        Self::load_from_path_and_env(config_path.as_deref())
+        let paths = resolve_config_sources_from_args_or_env()?;
+        let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        Self::load_from_paths_and_env(&path_refs)
     }
 
     pub fn load_from_path_and_env(path: Option<&Path>) -> anyhow::Result<Self> {
-        let mut cfg = match path {
-            Some(p) => Self::from_file(p)?,
-            None => Self::default(),
-        };
-
-        cfg.expand_placeholders()?;
-        cfg.apply_env_overrides()?;
-        cfg.validate()?;
-        Ok(cfg)
+        match path {
+            Some(p) => Self::load_from_paths_and_env(&[p]),
+            None => Self::load_from_paths_and_env(&[]),
+        }
     }
 
-    pub fn from_file(path: &Path) -> anyhow::Result<Self> {
-        let raw = fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("failed to read config file '{}': {e}", path.display()))?;
+    pub fn load_from_paths_and_env(paths: &[&Path]) -> anyhow::Result<Self> {
+        let files = expand_config_paths(paths)?;
+        let mut figment = Figment::from(Serialized::defaults(Self::default()));
 
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-
-        match ext.as_str() {
-            "toml" => toml::from_str(&raw).map_err(|e| {
-                anyhow::anyhow!("failed to parse TOML config '{}': {e}", path.display())
-            }),
-            "yaml" | "yml" => serde_yaml_ng::from_str(&raw).map_err(|e| {
-                anyhow::anyhow!("failed to parse YAML config '{}': {e}", path.display())
-            }),
-            _ => {
-                // Try YAML first, then TOML
-                serde_yaml_ng::from_str(&raw)
-                    .or_else(|_| toml::from_str(&raw))
-                    .map_err(|e| {
-                        anyhow::anyhow!(
-                            "failed to parse config '{}' as YAML or TOML: {e}",
-                            path.display()
-                        )
-                    })
-            }
+        for file in &files {
+            figment = merge_file_into_figment(figment, file)?;
         }
+
+        // Hierarchical BLIP__<SECTION>__<KEY> environment variables (admerge appends watchlists if set)
+        figment = figment.admerge(Env::prefixed("BLIP__").split("__"));
+
+        // Optional YAML/JSON watchlists array passed directly in BLIP_WATCHLISTS env secret
+        if let Some(raw_wl) = non_empty_env("BLIP_WATCHLISTS") {
+            let parsed: Vec<DeclarativeWatchlist> =
+                serde_yaml_ng::from_str(&raw_wl).map_err(|e| {
+                    anyhow::anyhow!("failed to parse BLIP_WATCHLISTS as YAML/JSON list: {e}")
+                })?;
+            figment = figment.admerge(Serialized::default("watchlists", parsed));
+        }
+
+        let mut cfg: Self = figment
+            .extract()
+            .map_err(|e| anyhow::anyhow!("configuration error: {e}"))?;
+
+        cfg.apply_legacy_env_aliases()?;
+        cfg.expand_placeholders()?;
+        cfg.validate()?;
+        Ok(cfg)
     }
 
     fn expand_placeholders(&mut self) -> anyhow::Result<()> {
@@ -232,7 +234,8 @@ impl AppConfig {
         Ok(())
     }
 
-    fn apply_env_overrides(&mut self) -> anyhow::Result<()> {
+    /// Supports flat convenience env vars (e.g. CNPG's `DATABASE_URL`) alongside `BLIP__*`.
+    fn apply_legacy_env_aliases(&mut self) -> anyhow::Result<()> {
         if let Some(v) = non_empty_env("DATABASE_URL") {
             self.database.url = v;
         }
@@ -311,24 +314,114 @@ impl AppConfig {
     }
 }
 
-fn resolve_config_path_from_args_or_env() -> anyhow::Result<Option<PathBuf>> {
+fn merge_file_into_figment(figment: Figment, path: &Path) -> anyhow::Result<Figment> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match ext.as_str() {
+        "toml" => Ok(figment.admerge(Toml::file_exact(path))),
+        "json" => Ok(figment.admerge(Json::file_exact(path))),
+        "yaml" | "yml" => {
+            let raw = fs::read_to_string(path).map_err(|e| {
+                anyhow::anyhow!("failed to read YAML config '{}': {e}", path.display())
+            })?;
+            // Empty YAML files (e.g. commented-out templates) deserialize as Null; skip cleanly
+            let yaml_val: serde_json::Value = serde_yaml_ng::from_str(&raw).map_err(|e| {
+                anyhow::anyhow!("failed to parse YAML config '{}': {e}", path.display())
+            })?;
+            if yaml_val.is_null() {
+                return Ok(figment);
+            }
+            Ok(figment.admerge(Serialized::defaults(yaml_val)))
+        }
+        _ => {
+            let raw = fs::read_to_string(path).map_err(|e| {
+                anyhow::anyhow!("failed to read config file '{}': {e}", path.display())
+            })?;
+            if let Ok(yaml_val) = serde_yaml_ng::from_str::<serde_json::Value>(&raw)
+                && yaml_val.is_object()
+            {
+                return Ok(figment.admerge(Serialized::defaults(yaml_val)));
+            }
+            Ok(figment.admerge(Toml::string(&raw)))
+        }
+    }
+}
+
+/// Expands a list of file and/or directory paths into an ordered list of concrete files.
+/// Directories are scanned in lexical filename order for `.yaml`, `.yml`, `.toml`, and `.json`
+/// files (following Kubernetes `ConfigMap`/`Secret` symlinks while skipping hidden `..data` entries).
+pub fn expand_config_paths(paths: &[&Path]) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for &p in paths {
+        if !p.exists() {
+            anyhow::bail!("config path '{}' does not exist", p.display());
+        }
+        if p.is_dir() {
+            let mut dir_files = Vec::new();
+            for entry in fs::read_dir(p).map_err(|e| {
+                anyhow::anyhow!("failed to read config directory '{}': {e}", p.display())
+            })? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                // Skip hidden dotfiles and Kubernetes `..data` / `..2026_...` volume mount internals
+                if name_str.starts_with('.') {
+                    continue;
+                }
+                let entry_path = entry.path();
+                // `Path::is_file()` follows symlinks, which is required for k8s ConfigMap/Secret mounts
+                if entry_path.is_file() && is_supported_config_ext(&entry_path) {
+                    dir_files.push(entry_path);
+                }
+            }
+            dir_files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+            files.extend(dir_files);
+        } else {
+            files.push(p.to_path_buf());
+        }
+    }
+    Ok(files)
+}
+
+fn is_supported_config_ext(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("yaml" | "yml" | "toml" | "json")
+    )
+}
+
+fn resolve_config_sources_from_args_or_env() -> anyhow::Result<Vec<PathBuf>> {
+    let mut cli_paths = Vec::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--config" || arg == "-c" {
             let val = args
                 .next()
-                .ok_or_else(|| anyhow::anyhow!("missing file path after {arg}"))?;
-            return Ok(Some(PathBuf::from(val)));
+                .ok_or_else(|| anyhow::anyhow!("missing file or directory path after {arg}"))?;
+            cli_paths.extend(split_config_path_list(&val));
+        } else if let Some(val) = arg.strip_prefix("--config=") {
+            cli_paths.extend(split_config_path_list(val));
         }
-        if let Some(val) = arg.strip_prefix("--config=") {
-            return Ok(Some(PathBuf::from(val)));
+    }
+    if !cli_paths.is_empty() {
+        return Ok(cli_paths);
+    }
+
+    if let Some(env_paths) = non_empty_env("BLIP_CONFIG") {
+        let parsed = split_config_path_list(&env_paths);
+        if !parsed.is_empty() {
+            return Ok(parsed);
         }
     }
 
-    if let Some(env_path) = non_empty_env("BLIP_CONFIG") {
-        return Ok(Some(PathBuf::from(env_path)));
-    }
-
+    let mut discovered = Vec::new();
     for candidate in [
         "blip.yaml",
         "blip.yml",
@@ -338,11 +431,22 @@ fn resolve_config_path_from_args_or_env() -> anyhow::Result<Option<PathBuf>> {
     ] {
         let p = Path::new(candidate);
         if p.is_file() {
-            return Ok(Some(p.to_path_buf()));
+            discovered.push(p.to_path_buf());
+            break;
         }
     }
+    let conf_d = Path::new("/etc/blip/conf.d");
+    if conf_d.is_dir() {
+        discovered.push(conf_d.to_path_buf());
+    }
 
-    Ok(None)
+    Ok(discovered)
+}
+
+fn split_config_path_list(raw: &str) -> Vec<PathBuf> {
+    env::split_paths(raw)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect()
 }
 
 fn non_empty_env(key: &str) -> Option<String> {

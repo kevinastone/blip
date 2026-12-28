@@ -12,6 +12,7 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 chrono = { version = "0.4", features = ["serde"] }
 feed-rs = "2.3"
+figment = { version = "0.10", features = ["env", "toml", "json"] }
 quick-xml = "0.37"
 rand = "0.9"
 regex = "1.11"

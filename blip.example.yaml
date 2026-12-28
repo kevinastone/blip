@@ -1,5 +1,13 @@
-# Declarative configuration for blip (supports YAML or TOML).
-# Supports ${ENV_VAR} and ${ENV_VAR:-fallback} interpolation in string values.
+# Declarative configuration for blip (supports YAML, TOML, and JSON).
+#
+# Multi-source assembly (via Figment `admerge`):
+#   - Pass multiple `--config` flags (`blip -c base.yaml -c secrets.yaml`),
+#     colon-separated `BLIP_CONFIG=/etc/blip/base.yaml:/etc/blip/secrets.yaml`,
+#     or a directory (`blip --config=/etc/blip/conf.d`) to merge `10-settings.yaml`, `20-watchlists.yaml`, etc.
+#   - `watchlists` arrays across multiple files are concatenated automatically.
+#   - Every nested field can also be set via `BLIP__<SECTION>__<KEY>` env vars
+#     (e.g. `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`, `BLIP__DATABASE__MAX_CONNECTIONS=20`).
+#   - String fields also support `${ENV_VAR}` and `${ENV_VAR:-fallback}` expansion.
 
 server:
   bind_addr: "0.0.0.0:8080"
@@ -29,8 +37,8 @@ retention:
   sweep_interval_secs: 3600
 
 reconcile:
-  # "merge": upserts watchlists declared below while allowing UI/API additions.
-  # "strict": config file is the single source of truth; prunes any DB watchlists not declared below.
+  # "merge": upserts watchlists declared across config sources while allowing UI/API additions.
+  # "strict": config sources are the single source of truth; prunes any DB watchlists not declared.
   mode: "merge"
 
 watchlists: []

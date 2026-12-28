@@ -27,7 +27,18 @@ Open `http://localhost:8080`.
 
 ## Declarative Configuration
 
-`blip` loads `--config <path>` (or `BLIP_CONFIG`), supporting both **YAML** and **TOML** with `${VAR}` / `${VAR:-default}` interpolation and environment variable overrides (`DATABASE_URL`, `BIND_ADDR`, `LOG_FORMAT`, `DEFAULT_POLL_INTERVAL_SECS`, `RECONCILE_MODE`, `RETENTION_DAYS`).
+`blip` uses [`figment`](https://docs.rs/figment) (`admerge`) to assemble configuration across multiple layered sources in order:
+
+1. **Multiple files & `conf.d` directories**:
+   - Repeatable `--config` / `-c` flags: `blip -c /etc/blip/base.yaml -c /etc/blip/secrets/watchlists.yaml`
+   - Colon-separated `BLIP_CONFIG=/etc/blip/base.yaml:/etc/blip/secrets/watchlists.yaml`
+   - Directory scanning: `blip --config=/etc/blip/conf.d` loads all `*.yaml`, `*.yml`, `*.toml`, and `*.json` files in lexical filename order (following Kubernetes `ConfigMap`/`Secret` symlinks while ignoring hidden `..data` directories).
+   - Nested maps deep-merge, later scalar values override earlier ones, and **`watchlists` arrays concatenate across files** — so static settings can live in a `ConfigMap` (`10-settings.yaml`) while private feed URLs live in one or more Kubernetes `Secret`s (`20-watchlists.yaml`).
+2. **Hierarchical Environment Variables (`BLIP__*`)**:
+   - Every nested setting can be configured via `BLIP__<SECTION>__<KEY>` (for example, `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`, `BLIP__DATABASE__MAX_CONNECTIONS=20`, `BLIP__RECONCILE__MODE=strict`).
+   - Top-level convenience aliases (`DATABASE_URL`, `BIND_ADDR`, `LOG_FORMAT`, `BLIP_WATCHLISTS`) are also supported.
+3. **Placeholder Expansion**:
+   - String values support `${VAR}` and `${VAR:-default}` interpolation.
 
 See [`blip.example.yaml`](./blip.example.yaml) for all options.
 

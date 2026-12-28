@@ -25,7 +25,8 @@ spec:
         - name: blip
           image: ghcr.io/kevinastone/blip:latest
           args:
-            - "--config=/etc/blip/blip.yaml"
+            # Loads and deep-merges all *.yaml/*.toml files in lexical order (10-settings.yaml, 20-watchlists.yaml, ...)
+            - "--config=/etc/blip/conf.d"
           ports:
             - name: http
               containerPort: 8080
@@ -37,13 +38,9 @@ spec:
                   # CloudNativePG auto-generated application credentials secret
                   name: blip-db-app
                   key: uri
-          # Optional: inject indexer API keys referenced as ${VAR} inside blip.yaml
-          # envFrom:
-          #   - secretRef:
-          #       name: blip-indexer-secrets
           volumeMounts:
             - name: config
-              mountPath: /etc/blip
+              mountPath: /etc/blip/conf.d
               readOnly: true
           livenessProbe:
             httpGet:
@@ -72,5 +69,10 @@ spec:
                 - ALL
       volumes:
         - name: config
-          configMap:
-            name: blip-config
+          projected:
+            sources:
+              - configMap:
+                  name: blip-config
+              - secret:
+                  name: blip-watchlists
+                  optional: true

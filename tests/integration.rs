@@ -405,11 +405,12 @@ async fn run_end_to_end_for_database(db_url: &str) {
 }
 
 #[test]
-fn declarative_yaml_config_and_env_expansion() {
+fn declarative_multi_source_conf_d_symlinks_and_env_layers() {
+    // Phase 1: Single YAML file + ${VAR} / ${VAR:-fallback} interpolation
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("blip.yaml");
 
-    // SAFETY: single-threaded access to unique test-specific env var name
+    // SAFETY: test runs env mutations sequentially within this single env-testing function
     unsafe {
         std::env::set_var("BLIP_TEST_INDEXER_KEY", "s3cr3t-api-token");
     }
@@ -445,4 +446,101 @@ watchlists:
         "https://indexer.example/rss?apikey=s3cr3t-api-token"
     );
     assert_eq!(cfg.watchlists[0].poll_interval_secs, None);
+
+    // Phase 2: Kubernetes projected conf.d directory (ConfigMap + symlinked Secret + ..data dir) + extra TOML file + BLIP__* ENV
+    let conf_d = dir.path().join("conf.d");
+    let k8s_hidden_data = conf_d.join("..data");
+    std::fs::create_dir_all(&k8s_hidden_data).unwrap();
+
+    // 10-settings.yaml (simulating ConfigMap with static settings + 1 public feed)
+    std::fs::write(
+        conf_d.join("10-settings.yaml"),
+        r#"
+polling:
+  default_interval_secs: 1200
+  concurrency: 3
+watchlists:
+  - title: "Public Kernel Feed"
+    url: "https://www.kernel.org/feeds/kdist.xml"
+    tag: "public"
+"#,
+    )
+    .unwrap();
+
+    // ..data/20-watchlists.yaml symlinked into conf.d/20-watchlists.yaml (simulating k8s Secret mount)
+    let backing_secret = k8s_hidden_data.join("20-watchlists.yaml");
+    std::fs::write(
+        &backing_secret,
+        r#"
+watchlists:
+  - title: "Secret NZB Feed"
+    url: "https://nzb.example/api?t=search&apikey=${BLIP_TEST_INDEXER_KEY}"
+    tag: "usenet"
+    poll_interval_secs: 600
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        "../conf.d/..data/20-watchlists.yaml",
+        conf_d.join("20-watchlists.yaml"),
+    )
+    .unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(&backing_secret, conf_d.join("20-watchlists.yaml")).unwrap();
+
+    // Extra standalone TOML override file
+    let extra_toml = dir.path().join("override.toml");
+    std::fs::write(
+        &extra_toml,
+        r#"
+[http]
+timeout_secs = 42
+"#,
+    )
+    .unwrap();
+
+    // Hierarchical BLIP__* env overrides + BLIP_WATCHLISTS env secret
+    unsafe {
+        std::env::set_var("BLIP__DATABASE__MAX_CONNECTIONS", "24");
+        std::env::set_var("BLIP__POLLING__CONCURRENCY", "8");
+        std::env::set_var(
+            "BLIP_WATCHLISTS",
+            r#"[{"title":"Env Injected Feed","url":"https://knaben.example/rss/env"}]"#,
+        );
+    }
+
+    let merged_res = AppConfig::load_from_paths_and_env(&[conf_d.as_path(), extra_toml.as_path()]);
+
+    unsafe {
+        std::env::remove_var("BLIP__DATABASE__MAX_CONNECTIONS");
+        std::env::remove_var("BLIP__POLLING__CONCURRENCY");
+        std::env::remove_var("BLIP_WATCHLISTS");
+        std::env::remove_var("BLIP_TEST_INDEXER_KEY");
+    }
+
+    let merged = merged_res.expect("load merged multi-source config");
+    assert_eq!(merged.polling.default_interval_secs, 1200); // from 10-settings.yaml
+    assert_eq!(merged.polling.concurrency, 8); // overridden by BLIP__POLLING__CONCURRENCY
+    assert_eq!(merged.database.max_connections, 24); // set by BLIP__DATABASE__MAX_CONNECTIONS
+    assert_eq!(merged.http.timeout_secs, 42); // from override.toml
+
+    // Watchlists from ConfigMap (1) + symlinked Secret (1, without duplicating ..data!) + BLIP_WATCHLISTS (1) = 3
+    assert_eq!(merged.watchlists.len(), 3);
+    assert_eq!(
+        merged.watchlists[0].title.as_deref(),
+        Some("Public Kernel Feed")
+    );
+    assert_eq!(
+        merged.watchlists[1].title.as_deref(),
+        Some("Secret NZB Feed")
+    );
+    assert_eq!(
+        merged.watchlists[1].url,
+        "https://nzb.example/api?t=search&apikey=s3cr3t-api-token"
+    );
+    assert_eq!(
+        merged.watchlists[2].title.as_deref(),
+        Some("Env Injected Feed")
+    );
 }
