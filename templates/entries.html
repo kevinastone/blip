@@ -1,0 +1,160 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="toolbar">
+  <form class="filter-form" method="get" action="/">
+    <input type="hidden" name="status" value="{{ status_param }}">
+    {% if starred_only %}
+    <input type="hidden" name="starred" value="true">
+    {% endif %}
+
+    <input
+      type="text"
+      name="q"
+      value="{{ query_val }}"
+      placeholder="Filter releases (e.g. 2160p, x265)…"
+      class="search-input"
+      aria-label="Search releases"
+    >
+
+    <select name="watchlist_id" aria-label="Filter by watchlist" onchange="this.form.submit()">
+      <option value="">All watchlists</option>
+      {% for wl in watchlists %}
+      <option value="{{ wl.id }}" {% if selected_watchlist_id == wl.id %}selected{% endif %}>
+        {{ wl.title }} ({{ wl.unread_count }})
+      </option>
+      {% endfor %}
+    </select>
+
+    {% if !tags.is_empty() %}
+    <select name="tag" aria-label="Filter by tag" onchange="this.form.submit()">
+      <option value="">All tags</option>
+      {% for t in tags %}
+      <option value="{{ t }}" {% if selected_tag == t.as_str() %}selected{% endif %}>{{ t }}</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+
+    <button type="submit" class="btn">Filter</button>
+    {% if has_active_filters %}
+    <a href="/?status={{ status_param }}" class="btn">Clear</a>
+    {% endif %}
+  </form>
+
+  {% if max_visible_id > 0 && has_unread_in_view %}
+  <button
+    type="button"
+    class="btn"
+    data-action="mark-visible-read"
+    data-before-id="{{ max_visible_id }}"
+    {% if selected_watchlist_id > 0 %}data-watchlist-id="{{ selected_watchlist_id }}"{% endif %}
+    {% if !selected_tag.is_empty() %}data-tag="{{ selected_tag }}"{% endif %}
+    {% if !query_val.is_empty() %}data-query="{{ query_val }}"{% endif %}
+  >
+    ✓ Mark Matching Read
+  </button>
+  {% endif %}
+</div>
+
+{% if entries.is_empty() %}
+<div class="entry-list">
+  <div class="empty-state">
+    {% if watchlists.is_empty() %}
+      <p>No watchlists configured yet.</p>
+      <p><a href="/watchlists" class="btn btn-primary">Add your first RSS watchlist</a></p>
+    {% else %}
+      <p>No matching entries in this view.</p>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="entry-list">
+  {% for item in entries %}
+  <article class="entry-row {% if item.is_read %}is-read{% endif %}" data-entry-id="{{ item.id }}">
+    <button
+      type="button"
+      class="star-btn {% if item.is_starred %}starred{% endif %}"
+      data-action="toggle-star"
+      title="Toggle star"
+      aria-label="Toggle star"
+    >{% if item.is_starred %}★{% else %}☆{% endif %}</button>
+
+    <div class="entry-main">
+      <div class="entry-title-line">
+        {% if item.has_details_url %}
+        <a href="{{ item.details_url }}" target="_blank" rel="noopener noreferrer" class="entry-title">{{ item.title }}</a>
+        {% else %}
+        <span class="entry-title">{{ item.title }}</span>
+        {% endif %}
+      </div>
+
+      <div class="entry-meta">
+        <span class="badge {{ item.payload_badge_class }}">{{ item.payload_badge }}</span>
+
+        <a href="/?status={{ status_param }}&amp;watchlist_id={{ item.watchlist_id }}" class="badge badge-watchlist">
+          {{ item.watchlist_title }}
+        </a>
+
+        {% if !item.watchlist_tag.is_empty() %}
+        <a href="/?status={{ status_param }}&amp;tag={{ item.watchlist_tag }}" class="badge badge-tag">
+          #{{ item.watchlist_tag }}
+        </a>
+        {% endif %}
+
+        {% if !item.size_label.is_empty() %}
+        <span class="meta-mono">{{ item.size_label }}</span>
+        {% endif %}
+
+        {% if !item.swarm_label.is_empty() %}
+        <span class="meta-mono swarm-good">{{ item.swarm_label }}</span>
+        {% endif %}
+
+        {% if !item.category.is_empty() %}
+        <span>{{ item.category }}</span>
+        {% endif %}
+
+        <span title="Entry #{{ item.id }}">{{ item.age_label }}</span>
+      </div>
+    </div>
+
+    <div class="entry-actions">
+      {% if item.has_download_url %}
+      <button
+        type="button"
+        class="btn btn-sm"
+        data-action="copy-link"
+        data-copy-url="{{ item.download_url }}"
+        title="Copy {{ item.payload_badge }} URL to clipboard"
+      >Copy Link</button>
+      <a
+        href="{{ item.download_url }}"
+        class="btn btn-sm"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Open {{ item.payload_badge }} link directly"
+      >{{ item.open_label }} ↗</a>
+      {% endif %}
+
+      <button
+        type="button"
+        class="btn btn-sm"
+        data-action="toggle-read"
+      >{% if item.is_read %}Unread{% else %}Read{% endif %}</button>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+
+<div class="pagination">
+  <span>Showing {{ entries.len() }} of {{ total_matching }} entries</span>
+  <div style="display:flex; gap:8px;">
+    {% if has_prev %}
+    <a href="{{ prev_url }}" class="btn btn-sm">← Previous</a>
+    {% endif %}
+    {% if has_next %}
+    <a href="{{ next_url }}" class="btn btn-sm">Next →</a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

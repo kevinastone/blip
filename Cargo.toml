@@ -1,0 +1,46 @@
+[package]
+name = "blip"
+version = "0.1.0"
+edition = "2024"
+description = "Declarative self-hosted RSS/Atom media release watchlist reader"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+askama = "0.12"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+chrono = { version = "0.4", features = ["serde"] }
+feed-rs = "2.3"
+quick-xml = "0.37"
+rand = "0.9"
+regex = "1.11"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "json"] }
+sea-orm = { version = "1.1", default-features = false, features = [
+    "sqlx-postgres",
+    "sqlx-sqlite",
+    "runtime-tokio-rustls",
+    "macros",
+    "with-chrono",
+] }
+sea-orm-migration = { version = "1.1", default-features = false, features = [
+    "sqlx-postgres",
+    "sqlx-sqlite",
+    "runtime-tokio-rustls",
+] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml_ng = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["full"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace", "compression-full", "cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2.5"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3.15"
+wiremock = "0.6"

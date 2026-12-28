@@ -1,0 +1,47 @@
+# Declarative configuration for blip (supports YAML or TOML).
+# Supports ${ENV_VAR} and ${ENV_VAR:-fallback} interpolation in string values.
+
+server:
+  bind_addr: "0.0.0.0:8080"
+  log_format: "json" # "compact" or "json"
+
+database:
+  # CloudNativePG secrets expose `uri` (postgres://...), or use sqlite://blip.db?mode=rwc
+  url: "${DATABASE_URL:-sqlite://blip.db?mode=rwc}"
+  max_connections: 10
+  min_connections: 1
+
+polling:
+  enabled: true
+  default_interval_secs: 1800
+  tick_secs: 15
+  concurrency: 4
+  jitter_ratio: 0.10
+  max_backoff_secs: 21600
+
+http:
+  timeout_secs: 25
+  user_agent: "blip/0.1.0"
+
+retention:
+  enabled: true
+  prune_read_after_days: 30
+  sweep_interval_secs: 3600
+
+reconcile:
+  # "merge": upserts watchlists declared below while allowing UI/API additions.
+  # "strict": config file is the single source of truth; prunes any DB watchlists not declared below.
+  mode: "merge"
+
+watchlists: []
+  # - title: "Knaben - Ubuntu 24.04"
+  #   url: "https://knaben.org/rss/..."
+  #   tag: "isos"
+  #   # poll_interval_secs omitted -> dynamically inherits polling.default_interval_secs
+  #   enabled: true
+  #
+  # - title: "NZB Indexer - UHD Releases"
+  #   url: "https://indexer.example/api?t=search&cat=2045&apikey=${INDEXER_API_KEY}"
+  #   tag: "uhd"
+  #   poll_interval_secs: 900
+  #   enabled: true

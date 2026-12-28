@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }} — blip</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <nav class="nav-left" aria-label="Main navigation">
+        <a href="/" class="brand"><span class="brand-dot"></span>blip</a>
+        <a href="/?status=unread" class="nav-link {% if active_nav == "unread" %}active{% endif %}">
+          Unread <span class="count-pill" id="nav-unread-count">{{ counts.unread }}</span>
+        </a>
+        <a href="/?status=all&amp;starred=true" class="nav-link {% if active_nav == "starred" %}active{% endif %}">
+          Starred <span class="count-pill" id="nav-starred-count">{{ counts.starred }}</span>
+        </a>
+        <a href="/?status=all" class="nav-link {% if active_nav == "all" %}active{% endif %}">
+          All
+        </a>
+        <a href="/watchlists" class="nav-link {% if active_nav == "watchlists" %}active{% endif %}">
+          Watchlists
+        </a>
+      </nav>
+      <div class="nav-right">
+        <button type="button" class="btn btn-sm" data-action="refresh-all" title="Queue immediate poll for all enabled feeds">
+          ↻ Refresh
+        </button>
+        <button type="button" class="btn btn-sm" data-action="toggle-kbd" title="Keyboard shortcuts">
+          ?
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="kbd-panel" class="kbd-panel">
+      <span><kbd>j</kbd> / <kbd>k</kbd> Next / Prev row</span>
+      <span><kbd>c</kbd> Copy download link</span>
+      <span><kbd>m</kbd> Toggle read</span>
+      <span><kbd>s</kbd> Toggle star</span>
+      <span><kbd>v</kbd> Open release page</span>
+      <span><kbd>?</kbd> Hide help</span>
+    </div>
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

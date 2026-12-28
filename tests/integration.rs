@@ -1,0 +1,448 @@
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use chrono::{TimeDelta, Utc};
+use http_body_util::BodyExt;
+use tokio::sync::Semaphore;
+use tower::ServiceExt;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use blip::build_router;
+use blip::config::{AppConfig, DatabaseConfig, DeclarativeWatchlist, ReconcileMode};
+use blip::domain::{EntryFilter, EntryStatusFilter, PayloadKind};
+use blip::feeds::{FeedFetcher, parse_feed_bytes};
+use blip::poller::{PollerHandle, poll_due_batch};
+use blip::service::AppService;
+use blip::store::Store;
+
+const SAMPLE_TORZNAB_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title>Knaben Search - Linux 2160p</title>
+    <link>https://knaben.example.org</link>
+    <description>Torznab search feed</description>
+    <item>
+      <title>Ubuntu.26.04.LTS.Desktop.amd64.ISO</title>
+      <guid isPermaLink="false">knaben-ubuntu-2604</guid>
+      <comments>https://knaben.example.org/details/ubuntu-2604</comments>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 +0000</pubDate>
+      <size>5368709120</size>
+      <enclosure url="https://knaben.example.org/dl/ubuntu-2604.torrent" length="5368709120" type="application/x-bittorrent" />
+      <torznab:attr name="size" value="5368709120" />
+      <torznab:attr name="seeders" value="84" />
+      <torznab:attr name="peers" value="91" />
+      <torznab:attr name="infohash" value="0123456789abcdef0123456789abcdef01234567" />
+      <torznab:attr name="magneturl" value="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Ubuntu.26.04" />
+    </item>
+    <item>
+      <title>Fedora.Workstation.43.x86_64</title>
+      <guid isPermaLink="false">knaben-fedora-43</guid>
+      <comments>https://knaben.example.org/details/fedora-43</comments>
+      <torznab:attr name="size" value="2415919104" />
+      <torznab:attr name="seeders" value="25" />
+      <torznab:attr name="infohash" value="fedcba9876543210fedcba9876543210fedcba98" />
+    </item>
+  </channel>
+</rss>
+"#;
+
+const SAMPLE_NEWZNAB_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+  <channel>
+    <title>NZB Indexer - UHD</title>
+    <link>https://nzb.example.org</link>
+    <item>
+      <title>Big.Buck.Bunny.2160p.UHD.BluRay.x265</title>
+      <guid isPermaLink="true">https://nzb.example.org/details/bbb-2160p</guid>
+      <link>https://nzb.example.org/getnzb/bbb-2160p.nzb?i=1&amp;r=secretkey123</link>
+      <comments>https://nzb.example.org/details/bbb-2160p#comments</comments>
+      <category>Movies &gt; UHD</category>
+      <enclosure url="https://nzb.example.org/getnzb/bbb-2160p.nzb?i=1&amp;r=secretkey123" length="19327352832" type="application/x-nzb" />
+      <newznab:attr name="size" value="19327352832" />
+    </item>
+  </channel>
+</rss>
+"#;
+
+const SAMPLE_ATOM_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Kernel Releases</title>
+  <link href="https://www.kernel.org/"/>
+  <entry>
+    <title>6.19.2: stable</title>
+    <link href="https://www.kernel.org/pub/linux/kernel/v6.x/linux-6.19.2.tar.xz"/>
+    <id>urn:kernel:6.19.2</id>
+    <updated>2026-12-28T10:00:00Z</updated>
+    <summary>Linux kernel 6.19.2 stable release</summary>
+  </entry>
+</feed>
+"#;
+
+#[test]
+fn parses_torznab_newznab_and_atom_feeds() {
+    let torznab = parse_feed_bytes(SAMPLE_TORZNAB_XML.as_bytes()).expect("parse torznab");
+    assert_eq!(
+        torznab.title.as_deref(),
+        Some("Knaben Search - Linux 2160p")
+    );
+    assert_eq!(torznab.entries.len(), 2);
+
+    let first = &torznab.entries[0];
+    assert_eq!(first.payload_kind, PayloadKind::Magnet);
+    assert!(
+        first
+            .download_url
+            .as_deref()
+            .unwrap()
+            .starts_with("magnet:?xt=urn:btih:0123456789abcdef")
+    );
+    assert_eq!(
+        first.entry_url.as_deref(),
+        Some("https://knaben.example.org/details/ubuntu-2604")
+    );
+    assert_eq!(first.size_bytes, Some(5_368_709_120));
+    assert_eq!(first.seeders, Some(84));
+    assert_eq!(first.peers, Some(91));
+
+    // Second Torznab item has no magneturl or enclosure, so magnet URI should be synthesized from infohash
+    let second = &torznab.entries[1];
+    assert_eq!(second.payload_kind, PayloadKind::Magnet);
+    assert!(
+        second
+            .download_url
+            .as_deref()
+            .unwrap()
+            .starts_with("magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98")
+    );
+
+    let newznab = parse_feed_bytes(SAMPLE_NEWZNAB_XML.as_bytes()).expect("parse newznab");
+    assert_eq!(newznab.entries.len(), 1);
+    let nzb_item = &newznab.entries[0];
+    assert_eq!(nzb_item.payload_kind, PayloadKind::Nzb);
+    assert!(nzb_item.download_url.as_deref().unwrap().contains(".nzb"));
+    // Details URL should resolve to comments/permalink rather than the binary .nzb download URL
+    assert!(
+        nzb_item
+            .entry_url
+            .as_deref()
+            .unwrap()
+            .starts_with("https://nzb.example.org/details/bbb-2160p")
+    );
+    assert_eq!(nzb_item.size_bytes, Some(19_327_352_832));
+
+    let atom = parse_feed_bytes(SAMPLE_ATOM_XML.as_bytes()).expect("parse atom");
+    assert_eq!(atom.title.as_deref(), Some("Kernel Releases"));
+    assert_eq!(atom.entries.len(), 1);
+    assert_eq!(atom.entries[0].guid, "urn:kernel:6.19.2");
+}
+
+#[tokio::test]
+async fn declarative_reconcile_inheritance_and_strict_pruning() {
+    let db_cfg = DatabaseConfig {
+        url: "sqlite::memory:".to_string(),
+        max_connections: 1,
+        min_connections: 1,
+    };
+
+    let store = Store::connect_and_migrate(&db_cfg, 1800)
+        .await
+        .expect("migrate sqlite");
+
+    let declared = vec![
+        DeclarativeWatchlist {
+            url: "https://example.org/rss1.xml".to_string(),
+            title: Some("Declarative Feed 1".to_string()),
+            site_url: None,
+            tag: Some("movies".to_string()),
+            poll_interval_secs: None, // inherits global default!
+            enabled: true,
+        },
+        DeclarativeWatchlist {
+            url: "https://example.org/rss2.xml".to_string(),
+            title: Some("Declarative Feed 2".to_string()),
+            site_url: None,
+            tag: Some("tv".to_string()),
+            poll_interval_secs: Some(600),
+            enabled: true,
+        },
+    ];
+
+    let rep = store
+        .reconcile_watchlists(&declared, ReconcileMode::Merge)
+        .await
+        .expect("reconcile merge");
+    assert_eq!(rep.created, 2);
+
+    let list = store.list_watchlists().await.expect("list");
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].poll_interval_secs, None);
+    assert_eq!(list[0].effective_poll_interval_secs, 1800);
+    assert!(list[0].managed_by_config);
+    assert_eq!(list[1].poll_interval_secs, Some(600));
+    assert_eq!(list[1].effective_poll_interval_secs, 600);
+
+    // Strict mode prunes watchlists removed from declarative config
+    let strict_rep = store
+        .reconcile_watchlists(&declared[..1], ReconcileMode::Strict)
+        .await
+        .expect("reconcile strict");
+    assert_eq!(strict_rep.pruned, 1);
+    assert_eq!(store.list_watchlists().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn end_to_end_polling_tombstones_api_and_ssr() {
+    run_end_to_end_for_database("sqlite::memory:").await;
+}
+
+#[tokio::test]
+async fn postgres_backend_end_to_end() {
+    let Ok(pg_url) = std::env::var("TEST_POSTGRES_URL") else {
+        return;
+    };
+    if pg_url.trim().is_empty() {
+        return;
+    }
+    run_end_to_end_for_database(&pg_url).await;
+}
+
+async fn run_end_to_end_for_database(db_url: &str) {
+    let mock_server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/torznab.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("ETag", "\"v1-etag\"")
+                .set_body_raw(SAMPLE_TORZNAB_XML, "application/rss+xml"),
+        )
+        .up_to_n_times(1)
+        .mount(&mock_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/torznab.xml"))
+        .and(header("if-none-match", "\"v1-etag\""))
+        .respond_with(ResponseTemplate::new(304))
+        .mount(&mock_server)
+        .await;
+
+    let mut cfg = AppConfig::default();
+    cfg.database.url = db_url.to_string();
+    cfg.polling.jitter_ratio = 0.0;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .expect("connect sqlite");
+    let fetcher = FeedFetcher::new(&cfg.http).expect("fetcher");
+    let poller = PollerHandle::new();
+    let service = AppService::new(
+        store.clone(),
+        fetcher.clone(),
+        poller,
+        Arc::new(cfg.clone()),
+    );
+    let app = build_router(service);
+
+    // 1. Check /readyz
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/readyz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 2. Create watchlist via REST API (omitting poll_interval_secs so it stays null & inherits default)
+    let feed_url = format!("{}/torznab.xml", mock_server.uri());
+    let create_body = serde_json::json!({
+        "feed_url": feed_url,
+        "tag": "isos"
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/watchlists")
+                .header("content-type", "application/json")
+                .body(Body::from(create_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let created_wl: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+    let wl_id = created_wl["id"].as_i64().unwrap();
+    assert!(created_wl["poll_interval_secs"].is_null());
+    assert_eq!(created_wl["effective_poll_interval_secs"], 1800);
+
+    // 3. Run poller batch -> imports 2 entries and auto-discovers feed title
+    let sem = Arc::new(Semaphore::new(2));
+    let polled = poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
+        .await
+        .unwrap();
+    assert_eq!(polled, 1);
+
+    let page = store.list_entries(&EntryFilter::default()).await.unwrap();
+    assert_eq!(page.counts.unread, 2);
+    assert_eq!(page.entries.len(), 2);
+
+    // 4. Mark one entry as read via PATCH /api/v1/entries/{id}
+    let first_id = page.entries[0].id;
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/entries/{first_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"is_read":true}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 5. Prune read entries and re-poll same XML: tombstone in `seen_guids` must prevent zombie re-import!
+    let pruned = store
+        .prune_old_entries(Utc::now() + TimeDelta::seconds(10))
+        .await
+        .unwrap();
+    assert_eq!(pruned, 1);
+
+    // Force next_poll_at to now and test 304 Not Modified first
+    store.schedule_immediate_poll(Some(wl_id)).await.unwrap();
+    poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
+        .await
+        .unwrap();
+    assert_eq!(store.entry_counts().await.unwrap().unread, 1);
+
+    // Mount fresh 200 OK mock without ETag match to force full XML re-parse after pruning
+    mock_server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/torznab.xml"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(SAMPLE_TORZNAB_XML, "application/rss+xml"),
+        )
+        .mount(&mock_server)
+        .await;
+
+    store.schedule_immediate_poll(Some(wl_id)).await.unwrap();
+    poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
+        .await
+        .unwrap();
+
+    // Still only 1 unread entry; pruned entry was NOT resurrected!
+    let counts = store.entry_counts().await.unwrap();
+    assert_eq!(counts.unread, 1);
+    assert_eq!(counts.total, 1);
+
+    // 6. Verify SSR pages render 200 OK with expected content
+    let ssr_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(ssr_resp.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        ssr_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Copy Link"));
+    assert!(html.contains("MAGNET"));
+
+    let wl_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/watchlists")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wl_resp.status(), StatusCode::OK);
+
+    // 7. Bulk mark remaining unread entry read
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/entries/mark-read")
+                .header("content-type", "application/json")
+                .body(Body::from(format!(r#"{{"watchlist_id":{wl_id}}}"#)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        store
+            .list_entries(&EntryFilter {
+                status: EntryStatusFilter::Unread,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn declarative_yaml_config_and_env_expansion() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("blip.yaml");
+
+    // SAFETY: single-threaded access to unique test-specific env var name
+    unsafe {
+        std::env::set_var("BLIP_TEST_INDEXER_KEY", "s3cr3t-api-token");
+    }
+
+    std::fs::write(
+        &cfg_path,
+        r#"
+server:
+  bind_addr: "127.0.0.1:9090"
+  log_format: "json"
+database:
+  url: "${BLIP_UNSET_DB_VAR:-sqlite::memory:}"
+polling:
+  default_interval_secs: 900
+reconcile:
+  mode: "strict"
+watchlists:
+  - title: "Private Indexer"
+    url: "https://indexer.example/rss?apikey=${BLIP_TEST_INDEXER_KEY}"
+    tag: "uhd"
+"#,
+    )
+    .unwrap();
+
+    let cfg = AppConfig::load_from_path_and_env(Some(&cfg_path)).expect("load yaml config");
+    assert_eq!(cfg.server.bind_addr.port(), 9090);
+    assert_eq!(cfg.database.url, "sqlite::memory:");
+    assert_eq!(cfg.polling.default_interval_secs, 900);
+    assert_eq!(cfg.reconcile.mode, ReconcileMode::Strict);
+    assert_eq!(cfg.watchlists.len(), 1);
+    assert_eq!(
+        cfg.watchlists[0].url,
+        "https://indexer.example/rss?apikey=s3cr3t-api-token"
+    );
+    assert_eq!(cfg.watchlists[0].poll_interval_secs, None);
+}

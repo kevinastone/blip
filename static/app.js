@@ -1,0 +1,339 @@
+(function () {
+  "use strict";
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try {
+      document.execCommand("copy");
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+
+  function updateNavCounts(counts) {
+    if (!counts) return;
+    const unreadEl = document.getElementById("nav-unread-count");
+    const starredEl = document.getElementById("nav-starred-count");
+    if (unreadEl) unreadEl.textContent = String(counts.unread);
+    if (starredEl) starredEl.textContent = String(counts.starred);
+  }
+
+  async function toggleRead(row, explicitState) {
+    const id = row.dataset.entryId;
+    const currentlyRead = row.classList.contains("is-read");
+    const nextRead = explicitState !== undefined ? explicitState : !currentlyRead;
+
+    const resp = await fetch(`/api/v1/entries/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_read: nextRead }),
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+
+    row.classList.toggle("is-read", data.entry.is_read);
+    const btn = row.querySelector("[data-action='toggle-read']");
+    if (btn) {
+      btn.textContent = data.entry.is_read ? "Unread" : "Read";
+    }
+    updateNavCounts(data.counts);
+  }
+
+  async function toggleStar(row) {
+    const id = row.dataset.entryId;
+    const btn = row.querySelector("[data-action='toggle-star']");
+    const currentlyStarred = btn && btn.classList.contains("starred");
+
+    const resp = await fetch(`/api/v1/entries/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_starred: !currentlyStarred }),
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+
+    if (btn) {
+      btn.classList.toggle("starred", data.entry.is_starred);
+      btn.textContent = data.entry.is_starred ? "★" : "☆";
+    }
+    updateNavCounts(data.counts);
+  }
+
+  async function copyRowLink(btn) {
+    const url = btn.dataset.copyUrl;
+    if (!url) return;
+    const original = btn.textContent;
+    try {
+      await copyText(url);
+      btn.textContent = "Copied ✓";
+      btn.classList.add("copied");
+      setTimeout(() => {
+        btn.textContent = original;
+        btn.classList.remove("copied");
+      }, 1500);
+    } catch (e) {
+      console.error("clipboard copy failed", e);
+    }
+  }
+
+  document.addEventListener("click", async (ev) => {
+    const target = ev.target.closest("[data-action]");
+    if (!target) return;
+
+    const action = target.dataset.action;
+
+    if (action === "copy-link") {
+      ev.preventDefault();
+      await copyRowLink(target);
+      return;
+    }
+
+    if (action === "toggle-read") {
+      ev.preventDefault();
+      const row = target.closest(".entry-row");
+      if (row) await toggleRead(row);
+      return;
+    }
+
+    if (action === "toggle-star") {
+      ev.preventDefault();
+      const row = target.closest(".entry-row");
+      if (row) await toggleStar(row);
+      return;
+    }
+
+    if (action === "mark-visible-read") {
+      ev.preventDefault();
+      const beforeId = target.dataset.beforeId ? Number(target.dataset.beforeId) : null;
+      const watchlistId = target.dataset.watchlistId ? Number(target.dataset.watchlistId) : null;
+      const tag = target.dataset.tag || null;
+      const query = target.dataset.query || null;
+
+      target.disabled = true;
+      const resp = await fetch("/api/v1/entries/mark-read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          before_id: beforeId,
+          watchlist_id: watchlistId,
+          tag: tag,
+          query: query,
+        }),
+      });
+      if (resp.ok) {
+        window.location.reload();
+      } else {
+        target.disabled = false;
+      }
+      return;
+    }
+
+    if (action === "refresh-all") {
+      ev.preventDefault();
+      target.disabled = true;
+      const orig = target.textContent;
+      target.textContent = "Polling…";
+      await fetch("/api/v1/watchlists/refresh", { method: "POST" });
+      setTimeout(() => window.location.reload(), 700);
+      setTimeout(() => {
+        target.disabled = false;
+        target.textContent = orig;
+      }, 2000);
+      return;
+    }
+
+    if (action === "refresh-watchlist") {
+      ev.preventDefault();
+      const id = target.dataset.watchlistId;
+      target.disabled = true;
+      target.textContent = "Queued…";
+      await fetch(`/api/v1/watchlists/${id}/refresh`, { method: "POST" });
+      setTimeout(() => window.location.reload(), 700);
+      return;
+    }
+
+    if (action === "toggle-watchlist") {
+      ev.preventDefault();
+      const id = target.dataset.watchlistId;
+      const nextEnabled = target.dataset.nextEnabled === "true";
+      const resp = await fetch(`/api/v1/watchlists/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (resp.ok) window.location.reload();
+      return;
+    }
+
+    if (action === "delete-watchlist") {
+      ev.preventDefault();
+      const id = target.dataset.watchlistId;
+      const title = target.dataset.watchlistTitle || id;
+      if (!window.confirm(`Delete watchlist "${title}" and all its entries?`)) return;
+      const resp = await fetch(`/api/v1/watchlists/${id}`, { method: "DELETE" });
+      if (resp.ok) window.location.reload();
+      return;
+    }
+
+    if (action === "preview-feed") {
+      ev.preventDefault();
+      const urlInput = document.getElementById("add-feed-url");
+      const box = document.getElementById("feed-preview-result");
+      if (!urlInput || !box) return;
+      const feedUrl = urlInput.value.trim();
+      if (!feedUrl) {
+        urlInput.focus();
+        return;
+      }
+      box.innerHTML = "<p>Fetching &amp; parsing feed…</p>";
+      box.hidden = false;
+      const resp = await fetch("/api/v1/watchlists/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feed_url: feedUrl }),
+      });
+      const payload = await resp.json();
+      if (!resp.ok) {
+        const msg = payload?.error?.message || "Failed to preview feed";
+        box.innerHTML = "";
+        const errP = document.createElement("p");
+        errP.className = "status-err";
+        errP.textContent = msg;
+        box.appendChild(errP);
+        return;
+      }
+
+      const titleInput = document.getElementById("add-title");
+      if (titleInput && !titleInput.value && payload.title) {
+        titleInput.placeholder = payload.title;
+      }
+
+      box.innerHTML = "";
+      const header = document.createElement("div");
+      header.style.marginBottom = "8px";
+      header.textContent = `Parsed "${payload.title || "Untitled Feed"}" — showing ${payload.entries.length} sample entries:`;
+      box.appendChild(header);
+
+      const list = document.createElement("div");
+      list.className = "entry-list";
+      for (const item of payload.entries.slice(0, 8)) {
+        const row = document.createElement("div");
+        row.className = "entry-row";
+        row.style.gridTemplateColumns = "minmax(0, 1fr) auto";
+
+        const main = document.createElement("div");
+        main.className = "entry-main";
+        const t = document.createElement("div");
+        t.className = "entry-title";
+        t.textContent = item.title;
+        main.appendChild(t);
+
+        const meta = document.createElement("div");
+        meta.className = "entry-meta";
+        const badge = document.createElement("span");
+        badge.className = `badge badge-${item.payload_kind}`;
+        badge.textContent = String(item.payload_kind).toUpperCase();
+        meta.appendChild(badge);
+        if (item.size_bytes) {
+          const sz = document.createElement("span");
+          sz.className = "meta-mono";
+          sz.textContent = `${(item.size_bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+          meta.appendChild(sz);
+        }
+        if (item.seeders !== null && item.seeders !== undefined) {
+          const sw = document.createElement("span");
+          sw.className = "meta-mono swarm-good";
+          sw.textContent = `S:${item.seeders}`;
+          meta.appendChild(sw);
+        }
+        main.appendChild(meta);
+        row.appendChild(main);
+
+        if (item.download_url) {
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "btn btn-sm";
+          copyBtn.dataset.action = "copy-link";
+          copyBtn.dataset.copyUrl = item.download_url;
+          copyBtn.textContent = "Copy Link";
+          row.appendChild(copyBtn);
+        }
+        list.appendChild(row);
+      }
+      box.appendChild(list);
+      return;
+    }
+
+    if (action === "toggle-kbd") {
+      ev.preventDefault();
+      const panel = document.getElementById("kbd-panel");
+      if (panel) panel.classList.toggle("open");
+    }
+  });
+
+  // Keyboard navigation on entries list (j/k/m/s/c/v/?)
+  let focusedIdx = -1;
+  function getRows() {
+    return Array.from(document.querySelectorAll(".entry-list > .entry-row[data-entry-id]"));
+  }
+
+  function focusRow(idx) {
+    const rows = getRows();
+    if (!rows.length) return;
+    rows.forEach((r) => r.classList.remove("focused"));
+    focusedIdx = Math.max(0, Math.min(idx, rows.length - 1));
+    const row = rows[focusedIdx];
+    row.classList.add("focused");
+    row.scrollIntoView({ block: "nearest" });
+  }
+
+  document.addEventListener("keydown", async (ev) => {
+    const tag = (ev.target && ev.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || ev.metaKey || ev.ctrlKey || ev.altKey) {
+      return;
+    }
+
+    if (ev.key === "?") {
+      const panel = document.getElementById("kbd-panel");
+      if (panel) panel.classList.toggle("open");
+      return;
+    }
+
+    const rows = getRows();
+    if (!rows.length) return;
+
+    if (ev.key === "j") {
+      ev.preventDefault();
+      focusRow(focusedIdx + 1);
+    } else if (ev.key === "k") {
+      ev.preventDefault();
+      focusRow(focusedIdx <= 0 ? 0 : focusedIdx - 1);
+    } else if (ev.key === "m" && focusedIdx >= 0) {
+      ev.preventDefault();
+      await toggleRead(rows[focusedIdx]);
+    } else if (ev.key === "s" && focusedIdx >= 0) {
+      ev.preventDefault();
+      await toggleStar(rows[focusedIdx]);
+    } else if (ev.key === "c" && focusedIdx >= 0) {
+      ev.preventDefault();
+      const copyBtn = rows[focusedIdx].querySelector("[data-action='copy-link']");
+      if (copyBtn) await copyRowLink(copyBtn);
+    } else if (ev.key === "v" && focusedIdx >= 0) {
+      const link = rows[focusedIdx].querySelector("a.entry-title");
+      if (link && link.href) {
+        ev.preventDefault();
+        window.open(link.href, "_blank", "noopener");
+      }
+    }
+  });
+})();

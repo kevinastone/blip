@@ -1,0 +1,8 @@
+target
+.git
+*.db
+*.db-shm
+*.db-wal
+.env
+deploy
+README.md

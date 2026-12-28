@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: blip
+  labels:
+    app.kubernetes.io/name: blip
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: blip
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
