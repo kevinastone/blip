@@ -41,6 +41,10 @@ reconcile:
   # "strict": config sources are the single source of truth; prunes any DB watchlists not declared.
   mode: "merge"
 
+ui:
+  # Default entry sort order: "newest", "oldest", "discovered_newest", or "discovered_oldest"
+  default_sort: "newest"
+
 watchlists: []
   # - title: "Knaben - Ubuntu 24.04"
   #   url: "https://knaben.org/rss/..."

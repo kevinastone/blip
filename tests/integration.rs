@@ -295,6 +295,41 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_eq!(page.counts.unread, 2);
     assert_eq!(page.entries.len(), 2);
 
+    // Verify sort order via REST API: Fedora (no pubDate -> discovered_at = now) is newer than Ubuntu (2026-12-28T12:00:00Z)
+    let newest_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/entries?status=unread&sort=newest")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(newest_resp.status(), StatusCode::OK);
+    let newest_json: serde_json::Value =
+        serde_json::from_slice(&newest_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let newest_first_title = newest_json["entries"][0]["title"].as_str().unwrap();
+
+    let oldest_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/entries?status=unread&sort=oldest")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(oldest_resp.status(), StatusCode::OK);
+    let oldest_json: serde_json::Value =
+        serde_json::from_slice(&oldest_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let oldest_first_title = oldest_json["entries"][0]["title"].as_str().unwrap();
+    assert_ne!(newest_first_title, oldest_first_title);
+    assert_eq!(oldest_first_title, "Ubuntu.26.04.LTS.Desktop.amd64.ISO");
+
     // 4. Mark one entry as read via PATCH /api/v1/entries/{id}
     let first_id = page.entries[0].id;
     let resp = app
@@ -504,6 +539,7 @@ timeout_secs = 42
     unsafe {
         std::env::set_var("BLIP__DATABASE__MAX_CONNECTIONS", "24");
         std::env::set_var("BLIP__POLLING__CONCURRENCY", "8");
+        std::env::set_var("BLIP__UI__DEFAULT_SORT", "oldest");
         std::env::set_var(
             "BLIP_WATCHLISTS",
             r#"[{"title":"Env Injected Feed","url":"https://knaben.example/rss/env"}]"#,
@@ -515,6 +551,7 @@ timeout_secs = 42
     unsafe {
         std::env::remove_var("BLIP__DATABASE__MAX_CONNECTIONS");
         std::env::remove_var("BLIP__POLLING__CONCURRENCY");
+        std::env::remove_var("BLIP__UI__DEFAULT_SORT");
         std::env::remove_var("BLIP_WATCHLISTS");
         std::env::remove_var("BLIP_TEST_INDEXER_KEY");
     }
@@ -523,6 +560,7 @@ timeout_secs = 42
     assert_eq!(merged.polling.default_interval_secs, 1200); // from 10-settings.yaml
     assert_eq!(merged.polling.concurrency, 8); // overridden by BLIP__POLLING__CONCURRENCY
     assert_eq!(merged.database.max_connections, 24); // set by BLIP__DATABASE__MAX_CONNECTIONS
+    assert_eq!(merged.ui.default_sort.as_str(), "oldest"); // set by BLIP__UI__DEFAULT_SORT
     assert_eq!(merged.http.timeout_secs, 42); // from override.toml
 
     // Watchlists from ConfigMap (1) + symlinked Secret (1, without duplicating ..data!) + BLIP_WATCHLISTS (1) = 3

@@ -201,6 +201,41 @@ impl EntryStatusFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntrySortOrder {
+    /// Newest published (falling back to discovered_at) first.
+    #[default]
+    Newest,
+    /// Oldest published (falling back to discovered_at) first.
+    Oldest,
+    /// Most recently discovered by poller first.
+    DiscoveredNewest,
+    /// Earliest discovered by poller first.
+    DiscoveredOldest,
+}
+
+impl EntrySortOrder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+            Self::DiscoveredNewest => "discovered_newest",
+            Self::DiscoveredOldest => "discovered_oldest",
+        }
+    }
+
+    pub fn from_param(s: Option<&str>, default: Self) -> Self {
+        match s.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("newest" | "published_desc" | "desc") => Self::Newest,
+            Some("oldest" | "published_asc" | "asc") => Self::Oldest,
+            Some("discovered_newest" | "discovered_desc") => Self::DiscoveredNewest,
+            Some("discovered_oldest" | "discovered_asc") => Self::DiscoveredOldest,
+            _ => default,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct EntryFilter {
     pub status: EntryStatusFilter,
@@ -208,6 +243,7 @@ pub struct EntryFilter {
     pub watchlist_id: Option<i64>,
     pub tag: Option<String>,
     pub query: Option<String>,
+    pub sort: EntrySortOrder,
     pub limit: u64,
     pub offset: u64,
 }
@@ -220,6 +256,7 @@ impl Default for EntryFilter {
             watchlist_id: None,
             tag: None,
             query: None,
+            sort: EntrySortOrder::Newest,
             limit: 100,
             offset: 0,
         }

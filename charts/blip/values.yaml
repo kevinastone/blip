@@ -37,6 +37,10 @@ config:
     # "strict": config/secrets are the single source of truth; prunes undeclared DB watchlists.
     mode: merge
 
+  ui:
+    # Default entry sort order: "newest", "oldest", "discovered_newest", or "discovered_oldest"
+    defaultSort: newest
+
   # Non-secret watchlists (stored in ConfigMap). For private feeds with passkeys/API keys,
   # prefer `extraConfigSecrets` (ExternalSecrets / SOPS / SealedSecrets) or `secretWatchlists`.
   watchlists: []

@@ -8,8 +8,8 @@ use serde::Deserialize;
 
 use crate::config::ReconcileMode;
 use crate::domain::{
-    CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryStatusFilter, PayloadKind,
-    Watchlist,
+    CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntrySortOrder, EntryStatusFilter,
+    PayloadKind, Watchlist,
 };
 use crate::error::{AppError, AppResult};
 use crate::service::AppService;
@@ -63,6 +63,7 @@ struct EntriesPageQuery {
     watchlist_id: Option<String>,
     tag: Option<String>,
     q: Option<String>,
+    sort: Option<String>,
     limit: Option<String>,
     offset: Option<String>,
 }
@@ -78,6 +79,7 @@ struct EntriesTemplate {
     query_val: String,
     selected_watchlist_id: i64,
     selected_tag: String,
+    selected_sort: &'static str,
     has_active_filters: bool,
     watchlists: Vec<WatchlistView>,
     tags: Vec<String>,
@@ -215,6 +217,8 @@ async fn entries_page(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let query = q.q.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let default_sort = svc.config().ui.default_sort;
+    let sort = EntrySortOrder::from_param(q.sort.as_deref(), default_sort);
     let limit = q
         .limit
         .as_deref()
@@ -233,6 +237,7 @@ async fn entries_page(
         watchlist_id,
         tag: tag.clone(),
         query: query.clone(),
+        sort,
         limit,
         offset,
     };
@@ -273,8 +278,11 @@ async fn entries_page(
     let prev_url = build_entries_url(&filter, prev_offset);
     let next_url = build_entries_url(&filter, next_offset);
 
-    let has_active_filters =
-        watchlist_id.is_some() || tag.is_some() || query.is_some() || starred_only;
+    let has_active_filters = watchlist_id.is_some()
+        || tag.is_some()
+        || query.is_some()
+        || starred_only
+        || sort != default_sort;
 
     Ok(HtmlTemplate(EntriesTemplate {
         page_title,
@@ -285,6 +293,7 @@ async fn entries_page(
         query_val: query.unwrap_or_default(),
         selected_watchlist_id: watchlist_id.unwrap_or(0),
         selected_tag: tag.unwrap_or_default(),
+        selected_sort: sort.as_str(),
         has_active_filters,
         watchlists,
         tags,
@@ -314,6 +323,7 @@ fn build_entries_url(filter: &EntryFilter, offset: u64) -> String {
     if let Some(ref q) = filter.query {
         ser.append_pair("q", q);
     }
+    ser.append_pair("sort", filter.sort.as_str());
     ser.append_pair("limit", &filter.limit.to_string());
     ser.append_pair("offset", &offset.to_string());
     format!("/?{}", ser.finish())

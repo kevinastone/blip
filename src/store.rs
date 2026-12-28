@@ -6,15 +6,16 @@ use sea_orm::prelude::Expr;
 use sea_orm::sea_query::{Func, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, JoinType, PaginatorTrait,
+    DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, JoinType, Order, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 
 use crate::config::{DatabaseConfig, DeclarativeWatchlist, ReconcileMode};
 use crate::domain::{
-    BulkMarkReadInput, Entry, EntryCounts, EntryFilter, EntryListPage, EntryStatusFilter,
-    PayloadKind, PollOutcome, ReconcileReport, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    BulkMarkReadInput, Entry, EntryCounts, EntryFilter, EntryListPage, EntrySortOrder,
+    EntryStatusFilter, PayloadKind, PollOutcome, ReconcileReport, UpdateEntryInput,
+    UpdateWatchlistInput, Watchlist,
 };
 use crate::entities::{entries, seen_guids, watchlists};
 use crate::error::{AppError, AppResult};
@@ -562,8 +563,28 @@ impl Store {
         let count_query = self.apply_entry_filters_single(entries::Entity::find(), filter);
         let total_matching = count_query.count(&self.db).await?;
 
-        let rows = base_query
-            .order_by_desc(entries::Column::Id)
+        let ordered_query = match filter.sort {
+            EntrySortOrder::Newest => base_query
+                .order_by(
+                    Expr::cust("COALESCE(entries.published_at, entries.discovered_at)"),
+                    Order::Desc,
+                )
+                .order_by_desc(entries::Column::Id),
+            EntrySortOrder::Oldest => base_query
+                .order_by(
+                    Expr::cust("COALESCE(entries.published_at, entries.discovered_at)"),
+                    Order::Asc,
+                )
+                .order_by_asc(entries::Column::Id),
+            EntrySortOrder::DiscoveredNewest => base_query
+                .order_by_desc(entries::Column::DiscoveredAt)
+                .order_by_desc(entries::Column::Id),
+            EntrySortOrder::DiscoveredOldest => base_query
+                .order_by_asc(entries::Column::DiscoveredAt)
+                .order_by_asc(entries::Column::Id),
+        };
+
+        let rows = ordered_query
             .limit(limit)
             .offset(offset)
             .all(&self.db)

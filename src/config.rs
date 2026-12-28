@@ -8,6 +8,8 @@ use figment::providers::{Env, Format, Json, Serialized, Toml};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::EntrySortOrder;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -17,7 +19,14 @@ pub struct AppConfig {
     pub http: HttpClientConfig,
     pub retention: RetentionConfig,
     pub reconcile: ReconcileConfig,
+    pub ui: UiConfig,
     pub watchlists: Vec<DeclarativeWatchlist>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    pub default_sort: EntrySortOrder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +289,17 @@ impl AppConfig {
                 "merge" => ReconcileMode::Merge,
                 "strict" | "prune" => ReconcileMode::Strict,
                 _ => anyhow::bail!("invalid RECONCILE_MODE '{v}' (expected 'merge' or 'strict')"),
+            };
+        }
+        if let Some(v) = non_empty_env("DEFAULT_SORT") {
+            self.ui.default_sort = match v.to_ascii_lowercase().as_str() {
+                "newest" | "published_desc" => EntrySortOrder::Newest,
+                "oldest" | "published_asc" => EntrySortOrder::Oldest,
+                "discovered_newest" | "discovered_desc" => EntrySortOrder::DiscoveredNewest,
+                "discovered_oldest" | "discovered_asc" => EntrySortOrder::DiscoveredOldest,
+                _ => anyhow::bail!(
+                    "invalid DEFAULT_SORT '{v}' (expected 'newest', 'oldest', 'discovered_newest', or 'discovered_oldest')"
+                ),
             };
         }
         Ok(())

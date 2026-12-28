@@ -35,6 +35,13 @@
     </select>
     {% endif %}
 
+    <select name="sort" aria-label="Sort order" onchange="this.form.submit()">
+      <option value="newest" {% if selected_sort == "newest" %}selected{% endif %}>Newest first</option>
+      <option value="oldest" {% if selected_sort == "oldest" %}selected{% endif %}>Oldest first</option>
+      <option value="discovered_newest" {% if selected_sort == "discovered_newest" %}selected{% endif %}>Recently discovered</option>
+      <option value="discovered_oldest" {% if selected_sort == "discovered_oldest" %}selected{% endif %}>Earliest discovered</option>
+    </select>
+
     <button type="submit" class="btn">Filter</button>
     {% if has_active_filters %}
     <a href="/?status={{ status_param }}" class="btn">Clear</a>

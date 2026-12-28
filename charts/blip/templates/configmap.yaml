@@ -30,6 +30,8 @@ data:
       sweep_interval_secs: {{ .Values.config.retention.sweepIntervalSecs }}
     reconcile:
       mode: {{ .Values.config.reconcile.mode | quote }}
+    ui:
+      default_sort: {{ .Values.config.ui.defaultSort | quote }}
     {{- with .Values.config.watchlists }}
     watchlists:
       {{- toYaml . | nindent 6 }}

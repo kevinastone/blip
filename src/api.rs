@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
-    EntryStatusFilter, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    EntrySortOrder, EntryStatusFilter, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
 };
 use crate::error::AppResult;
 use crate::feeds::ParsedFeed;
@@ -52,6 +52,7 @@ struct StatusResponse {
     version: &'static str,
     database_backend: &'static str,
     reconcile_mode: &'static str,
+    default_sort: &'static str,
     polling_enabled: bool,
     default_poll_interval_secs: i32,
     retention_days: Option<i64>,
@@ -80,6 +81,7 @@ async fn status(State(svc): State<AppService>) -> AppResult<Json<StatusResponse>
         version: env!("CARGO_PKG_VERSION"),
         database_backend: svc.backend_name(),
         reconcile_mode: cfg.reconcile.mode.as_str(),
+        default_sort: cfg.ui.default_sort.as_str(),
         polling_enabled: cfg.polling.enabled,
         default_poll_interval_secs: cfg.polling.default_interval_secs,
         retention_days: cfg
@@ -190,18 +192,20 @@ pub struct EntriesQueryParams {
     pub watchlist_id: Option<i64>,
     pub tag: Option<String>,
     pub q: Option<String>,
+    pub sort: Option<String>,
     pub limit: Option<u64>,
     pub offset: Option<u64>,
 }
 
 impl EntriesQueryParams {
-    pub fn into_filter(self) -> EntryFilter {
+    pub fn into_filter(self, default_sort: EntrySortOrder) -> EntryFilter {
         EntryFilter {
             status: EntryStatusFilter::from_param(self.status.as_deref()),
             starred_only: self.starred.unwrap_or(false),
             watchlist_id: self.watchlist_id,
             tag: self.tag.filter(|s| !s.trim().is_empty()),
             query: self.q.filter(|s| !s.trim().is_empty()),
+            sort: EntrySortOrder::from_param(self.sort.as_deref(), default_sort),
             limit: self.limit.unwrap_or(100).clamp(1, 500),
             offset: self.offset.unwrap_or(0),
         }
@@ -212,7 +216,8 @@ async fn list_entries(
     State(svc): State<AppService>,
     Query(params): Query<EntriesQueryParams>,
 ) -> AppResult<Json<EntryListPage>> {
-    let page = svc.list_entries(&params.into_filter()).await?;
+    let default_sort = svc.config().ui.default_sort;
+    let page = svc.list_entries(&params.into_filter(default_sort)).await?;
     Ok(Json(page))
 }
 
