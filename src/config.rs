@@ -322,8 +322,8 @@ fn merge_file_into_figment(figment: Figment, path: &Path) -> anyhow::Result<Figm
         .to_ascii_lowercase();
 
     match ext.as_str() {
-        "toml" => Ok(figment.admerge(Toml::file_exact(path))),
-        "json" => Ok(figment.admerge(Json::file_exact(path))),
+        "toml" => Ok(figment.admerge(Toml::file(path).search(false))),
+        "json" => Ok(figment.admerge(Json::file(path).search(false))),
         "yaml" | "yml" => {
             let raw = fs::read_to_string(path).map_err(|e| {
                 anyhow::anyhow!("failed to read YAML config '{}': {e}", path.display())

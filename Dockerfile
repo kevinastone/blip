@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1
 FROM rust:1-trixie AS builder
 
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends cmake && \
+    rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Cache dependency compilation

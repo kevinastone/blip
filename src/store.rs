@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::Expr;
-use sea_orm::sea_query::{Func, OnConflict, Query};
+use sea_orm::sea_query::{Func, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, DbErr, EntityTrait, FromQueryResult, JoinType, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait, Set, Statement, TransactionTrait,
+    DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, JoinType, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 
@@ -57,32 +57,19 @@ impl Store {
                 .idle_timeout(Duration::from_secs(3600))
                 .max_lifetime(Duration::from_secs(3600));
         } else {
-            opt.max_connections(db_cfg.max_connections.max(1))
-                .min_connections(db_cfg.min_connections.min(db_cfg.max_connections.max(1)));
+            let max_conns = std::cmp::max(db_cfg.max_connections, 1);
+            let min_conns = std::cmp::min(db_cfg.min_connections, max_conns);
+            opt.max_connections(max_conns).min_connections(min_conns);
         }
         opt.sqlx_logging(false);
 
         let db = Database::connect(opt).await?;
 
         if db.get_database_backend() == DbBackend::Sqlite {
-            db.execute(Statement::from_string(
-                DbBackend::Sqlite,
-                "PRAGMA foreign_keys = ON;",
-            ))
-            .await?;
+            db.execute_unprepared("PRAGMA foreign_keys = ON;").await?;
             if !is_memory {
-                let _ = db
-                    .execute(Statement::from_string(
-                        DbBackend::Sqlite,
-                        "PRAGMA journal_mode = WAL;",
-                    ))
-                    .await;
-                let _ = db
-                    .execute(Statement::from_string(
-                        DbBackend::Sqlite,
-                        "PRAGMA busy_timeout = 5000;",
-                    ))
-                    .await;
+                let _ = db.execute_unprepared("PRAGMA journal_mode = WAL;").await;
+                let _ = db.execute_unprepared("PRAGMA busy_timeout = 5000;").await;
             }
         }
 
@@ -99,6 +86,7 @@ impl Store {
             DbBackend::Postgres => "postgres",
             DbBackend::Sqlite => "sqlite",
             DbBackend::MySql => "mysql",
+            _ => "unknown",
         }
     }
 
@@ -107,10 +95,7 @@ impl Store {
     }
 
     pub async fn ping(&self) -> AppResult<()> {
-        let backend = self.db.get_database_backend();
-        self.db
-            .execute(Statement::from_string(backend, "SELECT 1"))
-            .await?;
+        self.db.execute_unprepared("SELECT 1").await?;
         Ok(())
     }
 
@@ -508,15 +493,10 @@ impl Store {
                                 first_seen_at: Set(polled_at),
                             };
                             seen_guids::Entity::insert(tombstone)
-                                .on_conflict(
-                                    OnConflict::columns([
-                                        seen_guids::Column::WatchlistId,
-                                        seen_guids::Column::Guid,
-                                    ])
-                                    .do_nothing()
-                                    .to_owned(),
-                                )
-                                .do_nothing()
+                                .on_conflict_do_nothing_on([
+                                    seen_guids::Column::WatchlistId,
+                                    seen_guids::Column::Guid,
+                                ])
                                 .exec(&txn)
                                 .await?;
 
@@ -540,15 +520,10 @@ impl Store {
                                 ..Default::default()
                             };
                             entries::Entity::insert(entry_row)
-                                .on_conflict(
-                                    OnConflict::columns([
-                                        entries::Column::WatchlistId,
-                                        entries::Column::Guid,
-                                    ])
-                                    .do_nothing()
-                                    .to_owned(),
-                                )
-                                .do_nothing()
+                                .on_conflict_do_nothing_on([
+                                    entries::Column::WatchlistId,
+                                    entries::Column::Guid,
+                                ])
                                 .exec(&txn)
                                 .await?;
 
@@ -659,7 +634,7 @@ impl Store {
                 let subq = Query::select()
                     .column(watchlists::Column::Id)
                     .from(watchlists::Entity)
-                    .and_where(Expr::col(watchlists::Column::Tag).eq(trimmed))
+                    .and_where(ExprTrait::eq(Expr::col(watchlists::Column::Tag), trimmed))
                     .to_owned();
                 upd = upd.filter(entries::Column::WatchlistId.in_subquery(subq));
             }

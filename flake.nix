@@ -35,6 +35,7 @@
             cargo-watch
 
             # Build & local inspection utilities
+            cmake
             pkg-config
             sqlite
             postgresql_17

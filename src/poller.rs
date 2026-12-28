@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
-use rand::Rng;
+use rand::RngExt;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 

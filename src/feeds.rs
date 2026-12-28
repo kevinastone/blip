@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER};
 use serde::Serialize;
@@ -312,7 +312,10 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             item_title.clone()
         };
 
-        let published_at: Option<DateTime<Utc>> = item.published.or(item.updated);
+        let published_at: Option<DateTime<Utc>> = item.published.or(item.updated).and_then(|zdt| {
+            let ts = zdt.timestamp();
+            DateTime::from_timestamp(ts.as_second(), ts.subsec_nanosecond().max(0) as u32)
+        });
 
         let raw_summary = item
             .summary
@@ -568,9 +571,8 @@ fn extract_xml_item_extras(bytes: &[u8]) -> Vec<XmlItemExtras> {
                 }
             }
             Ok(Event::Text(ref t)) => {
-                if let (Some(cur), Some(tag)) = (current.as_mut(), active_tag.as_deref())
-                    && let Ok(text) = t.unescape()
-                {
+                if let (Some(cur), Some(tag)) = (current.as_mut(), active_tag.as_deref()) {
+                    let text = t.xml_content(XmlVersion::Implicit1_0);
                     let val = text.trim();
                     if !val.is_empty() {
                         match tag {
@@ -584,10 +586,8 @@ fn extract_xml_item_extras(bytes: &[u8]) -> Vec<XmlItemExtras> {
                 }
             }
             Ok(Event::CData(ref c)) => {
-                if let (Some(cur), Some(tag)) = (current.as_mut(), active_tag.as_deref())
-                    && let Ok(text) = std::str::from_utf8(c.as_ref())
-                {
-                    let val = text.trim();
+                if let (Some(cur), Some(tag)) = (current.as_mut(), active_tag.as_deref()) {
+                    let val = c.as_ref().trim();
                     if !val.is_empty() {
                         match tag {
                             "guid" | "id" => cur.guid = Some(val.to_string()),
@@ -619,9 +619,8 @@ fn extract_xml_item_extras(bytes: &[u8]) -> Vec<XmlItemExtras> {
     items
 }
 
-fn local_tag_name(raw: &[u8]) -> String {
-    let s = std::str::from_utf8(raw).unwrap_or("");
-    s.rsplit(':').next().unwrap_or(s).to_ascii_lowercase()
+fn local_tag_name(raw: &str) -> String {
+    raw.rsplit(':').next().unwrap_or(raw).to_ascii_lowercase()
 }
 
 fn capture_znab_attr(e: &BytesStart<'_>, cur: &mut XmlItemExtras) {
@@ -629,7 +628,7 @@ fn capture_znab_attr(e: &BytesStart<'_>, cur: &mut XmlItemExtras) {
     let mut value: Option<String> = None;
     for attr in e.attributes().flatten() {
         let key = local_tag_name(attr.key.as_ref());
-        if let Ok(val) = attr.unescape_value() {
+        if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
             match key.as_str() {
                 "name" => name = Some(val.trim().to_ascii_lowercase()),
                 "value" => value = Some(val.into_owned()),
@@ -656,7 +655,7 @@ fn capture_link_or_enclosure_attrs(
 
     for attr in e.attributes().flatten() {
         let key = local_tag_name(attr.key.as_ref());
-        if let Ok(val) = attr.unescape_value() {
+        if let Ok(val) = attr.normalized_value(XmlVersion::Implicit1_0) {
             match key.as_str() {
                 "url" | "href" => url_val = Some(val.trim().to_string()),
                 "rel" => rel_val = Some(val.trim().to_ascii_lowercase()),
