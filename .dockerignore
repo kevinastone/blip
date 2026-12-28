@@ -1,9 +1,15 @@
 target
 .git
 .github
+.direnv
+.envrc
 *.db
 *.db-shm
 *.db-wal
 .env
 charts
 README.md
+flake.nix
+flake.lock
+result
+result-*
