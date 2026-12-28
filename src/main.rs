@@ -5,6 +5,7 @@ use tracing_subscriber::EnvFilter;
 
 use blip::build_router;
 use blip::config::{AppConfig, LogFormat};
+use blip::dispatch::Dispatcher;
 use blip::feeds::FeedFetcher;
 use blip::poller::spawn_background_workers;
 use blip::service::AppService;
@@ -22,6 +23,7 @@ async fn main() -> anyhow::Result<()> {
         backend = store.backend_name(),
         reconcile_mode = config.reconcile.mode.as_str(),
         declared_watchlists = config.watchlists.len(),
+        configured_targets = config.targets.len(),
         "connected database and applied migrations"
     );
 
@@ -40,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let fetcher = FeedFetcher::new(&config.http)?;
+    let dispatcher = Dispatcher::new(&config.http, config.targets.clone())?;
     let poller = spawn_background_workers(
         store.clone(),
         fetcher.clone(),
@@ -50,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
     poller.trigger_now();
 
     let bind_addr = config.server.bind_addr;
-    let service = AppService::new(store, fetcher, poller, Arc::new(config));
+    let service = AppService::new(store, fetcher, dispatcher, poller, Arc::new(config));
     let app = build_router(service);
 
     let listener = TcpListener::bind(bind_addr).await?;

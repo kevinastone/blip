@@ -57,3 +57,39 @@ watchlists: []
   #   tag: "uhd"
   #   poll_interval_secs: 900
   #   enabled: true
+
+# Optional downloader & webhook dispatch targets.
+# Buttons appear contextually on entries based on payload_kind (and optional watchlist_tags).
+targets: []
+  # - id: "sabnzbd"
+  #   name: "SABnzbd"
+  #   kind: "sabnzbd"
+  #   url: "http://sabnzbd.media.svc:8080"
+  #   api_key: "${SABNZBD_API_KEY}"
+  #   category: "movies"
+  #   proxy_fetch: false         # true downloads .nzb inside blip and uploads via mode=addfile
+  #   auto_mark_read: true
+  #   # payload_kinds defaults to ["nzb"] for sabnzbd
+  #
+  # - id: "qbittorrent"
+  #   name: "qBittorrent"
+  #   kind: "qbittorrent"
+  #   url: "http://qbittorrent.media.svc:8080"
+  #   username: "${QBIT_USERNAME}"
+  #   password: "${QBIT_PASSWORD}"
+  #   category: "torrents"
+  #   tags: ["blip"]
+  #   paused: false
+  #   proxy_fetch: false         # true downloads .torrent inside blip and uploads multipart
+  #   auto_mark_read: true
+  #   # payload_kinds defaults to ["magnet", "torrent"] for qbittorrent
+  #
+  # - id: "webhook"
+  #   name: "Webhook"
+  #   kind: "webhook"
+  #   url: "http://n8n.automation.svc:5678/webhook/blip"
+  #   headers:
+  #     Authorization: "Bearer ${WEBHOOK_TOKEN}"
+  #   payload_kinds: ["magnet", "nzb", "torrent", "link"]
+  #   watchlist_tags: []         # optional: restrict to specific watchlist tags
+  #   auto_mark_read: false

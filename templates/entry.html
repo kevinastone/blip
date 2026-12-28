@@ -9,6 +9,16 @@
     </a>
   </div>
   <div class="entry-actions entry-detail-actions" data-entry-id="{{ entry.id }}">
+    {% for t in entry.targets %}
+    <button
+      type="button"
+      class="btn btn-sm btn-dispatch"
+      data-action="dispatch-entry"
+      data-target-id="{{ t.id }}"
+      title="Send to {{ t.name }}"
+    >→ {{ t.name }}</button>
+    {% endfor %}
+
     {% if entry.has_details_url %}
     <a
       href="{{ entry.details_url }}"

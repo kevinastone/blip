@@ -247,6 +247,21 @@ select:focus {
   color: var(--success);
 }
 
+.btn-dispatch {
+  border-color: rgba(110, 168, 254, 0.45);
+  color: var(--accent);
+}
+
+.btn-dispatch:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(110, 168, 254, 0.14);
+}
+
+.btn.dispatch-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 /* Entry List */
 .entry-list {
   border: 1px solid var(--border);

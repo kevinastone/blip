@@ -103,6 +103,11 @@ struct EntryDetailTemplate {
     entry: EntryView,
 }
 
+struct TargetActionView {
+    id: String,
+    name: String,
+}
+
 struct EntryView {
     id: i64,
     watchlist_id: i64,
@@ -129,10 +134,19 @@ struct EntryView {
     age_label: String,
     is_read: bool,
     is_starred: bool,
+    targets: Vec<TargetActionView>,
 }
 
-impl From<Entry> for EntryView {
-    fn from(e: Entry) -> Self {
+impl EntryView {
+    fn from_entry(e: Entry, svc: &AppService) -> Self {
+        let targets = svc
+            .matching_targets_for_entry(&e)
+            .into_iter()
+            .map(|t| TargetActionView {
+                id: t.id,
+                name: t.name,
+            })
+            .collect();
         let size_label = e.formatted_size().unwrap_or_default();
         let age_label = e.age_relative();
         let swarm_label = match (e.seeders, e.peers) {
@@ -185,6 +199,7 @@ impl From<Entry> for EntryView {
             age_label,
             is_read: e.is_read,
             is_starred: e.is_starred,
+            targets,
         }
     }
 }
@@ -208,7 +223,7 @@ async fn entry_detail_page(
         page_title,
         active_nav,
         counts,
-        entry: EntryView::from(entry),
+        entry: EntryView::from_entry(entry, &svc),
     }))
 }
 
@@ -308,7 +323,11 @@ async fn entries_page(
 
     let max_visible_id = page.entries.iter().map(|e| e.id).max().unwrap_or(0);
     let has_unread_in_view = page.entries.iter().any(|e| !e.is_read);
-    let entries: Vec<EntryView> = page.entries.into_iter().map(EntryView::from).collect();
+    let entries: Vec<EntryView> = page
+        .entries
+        .into_iter()
+        .map(|e| EntryView::from_entry(e, &svc))
+        .collect();
 
     let active_nav = if starred_only {
         "starred"

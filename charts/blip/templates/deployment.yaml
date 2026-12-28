@@ -25,6 +25,9 @@ spec:
         {{- if .Values.secretWatchlists }}
         checksum/secret-watchlists: {{ include (print $.Template.BasePath "/secret-watchlists.yaml") . | sha256sum }}
         {{- end }}
+        {{- if .Values.secretTargets }}
+        checksum/secret-targets: {{ include (print $.Template.BasePath "/secret-targets.yaml") . | sha256sum }}
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -124,6 +127,10 @@ spec:
               {{- if .Values.secretWatchlists }}
               - secret:
                   name: {{ include "blip.fullname" . }}-watchlists
+              {{- end }}
+              {{- if .Values.secretTargets }}
+              - secret:
+                  name: {{ include "blip.fullname" . }}-targets
               {{- end }}
               {{- range .Values.extraConfigSecrets }}
               - secret:

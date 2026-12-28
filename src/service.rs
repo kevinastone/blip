@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::config::{AppConfig, ReconcileMode};
+use crate::dispatch::{DispatchReceipt, Dispatcher, TargetSummary};
 use crate::domain::{
     BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
     UpdateEntryInput, UpdateWatchlistInput, Watchlist,
@@ -14,6 +15,7 @@ use crate::store::{NewWatchlistRow, Store, fallback_title_for_url, normalize_url
 pub struct AppService {
     store: Store,
     fetcher: FeedFetcher,
+    dispatcher: Dispatcher,
     poller: PollerHandle,
     config: Arc<AppConfig>,
 }
@@ -22,12 +24,14 @@ impl AppService {
     pub fn new(
         store: Store,
         fetcher: FeedFetcher,
+        dispatcher: Dispatcher,
         poller: PollerHandle,
         config: Arc<AppConfig>,
     ) -> Self {
         Self {
             store,
             fetcher,
+            dispatcher,
             poller,
             config,
         }
@@ -182,6 +186,54 @@ impl AppService {
 
     pub async fn entry_counts(&self) -> AppResult<EntryCounts> {
         self.store.entry_counts().await
+    }
+
+    // --- Dispatch Targets ---
+
+    pub fn list_targets(&self) -> Vec<TargetSummary> {
+        self.dispatcher.list_targets()
+    }
+
+    pub fn matching_targets_for_entry(&self, entry: &Entry) -> Vec<TargetSummary> {
+        self.dispatcher.matching_targets(entry)
+    }
+
+    pub async fn dispatch_entry(
+        &self,
+        entry_id: i64,
+        target_id: &str,
+    ) -> AppResult<(DispatchReceipt, Entry)> {
+        let target = self
+            .dispatcher
+            .find_target(target_id.trim())
+            .ok_or_else(|| AppError::NotFound(format!("dispatch target '{target_id}' not found")))?
+            .clone();
+
+        let mut entry = self.get_entry(entry_id).await?;
+        let message = self.dispatcher.dispatch(&target, &entry).await?;
+
+        let mut auto_marked_read = false;
+        if target.auto_mark_read && !entry.is_read {
+            entry = self
+                .store
+                .update_entry(
+                    entry.id,
+                    UpdateEntryInput {
+                        is_read: Some(true),
+                        is_starred: None,
+                    },
+                )
+                .await?;
+            auto_marked_read = true;
+        }
+
+        let receipt = DispatchReceipt {
+            target_id: target.id,
+            target_name: target.name,
+            message,
+            auto_marked_read,
+        };
+        Ok((receipt, entry))
     }
 
     fn ensure_mutable_watchlists(&self) -> AppResult<()> {

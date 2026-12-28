@@ -123,11 +123,81 @@
     }
   }
 
+  async function dispatchEntry(container, btn) {
+    const id = container.dataset.entryId;
+    const targetId = btn.dataset.targetId;
+    if (!id || !targetId) return;
+
+    const isDetail = container.classList.contains("entry-detail-actions");
+    const card = isDetail ? document.querySelector(`.entry-detail[data-entry-id="${id}"]`) : container;
+    const original = btn.textContent;
+
+    btn.disabled = true;
+    btn.classList.remove("dispatch-error", "copied");
+    btn.textContent = "Sending…";
+
+    try {
+      const resp = await fetch(`/api/v1/entries/${id}/dispatch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_id: targetId }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        const msg = data?.error?.message || "Dispatch failed";
+        btn.textContent = "Failed";
+        btn.title = msg;
+        btn.classList.add("dispatch-error");
+        setTimeout(() => {
+          btn.textContent = original;
+          btn.classList.remove("dispatch-error");
+          btn.disabled = false;
+        }, 3000);
+        return;
+      }
+
+      btn.textContent = "Sent ✓";
+      btn.title = data.receipt?.message || "Sent";
+      btn.classList.add("copied");
+      if (data.entry && card) {
+        card.classList.toggle("is-read", data.entry.is_read);
+        const readBtn = container.querySelector("[data-action='toggle-read']");
+        if (readBtn) {
+          readBtn.textContent = isDetail
+            ? (data.entry.is_read ? "Mark Unread" : "Mark Read")
+            : (data.entry.is_read ? "Unread" : "Read");
+        }
+      }
+      updateNavCounts(data.counts);
+      setTimeout(() => {
+        btn.textContent = original;
+        btn.classList.remove("copied");
+        btn.disabled = false;
+      }, 2500);
+    } catch (e) {
+      console.error("dispatch failed", e);
+      btn.textContent = "Failed";
+      btn.classList.add("dispatch-error");
+      setTimeout(() => {
+        btn.textContent = original;
+        btn.classList.remove("dispatch-error");
+        btn.disabled = false;
+      }, 3000);
+    }
+  }
+
   document.addEventListener("click", async (ev) => {
     const target = ev.target.closest("[data-action]");
     if (!target) return;
 
     const action = target.dataset.action;
+
+    if (action === "dispatch-entry") {
+      ev.preventDefault();
+      const container = target.closest(".entry-row, .entry-detail-actions");
+      if (container) await dispatchEntry(container, target);
+      return;
+    }
 
     if (action === "copy-link") {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
@@ -368,6 +438,12 @@
       ev.preventDefault();
       const copyBtn = rows[focusedIdx].querySelector("[data-action='copy-link']");
       if (copyBtn) await copyRowLink(copyBtn);
+    } else if (ev.key === "d" && focusedIdx >= 0) {
+      const dispatchBtn = rows[focusedIdx].querySelector("[data-action='dispatch-entry']");
+      if (dispatchBtn && !dispatchBtn.disabled) {
+        ev.preventDefault();
+        await dispatchEntry(rows[focusedIdx], dispatchBtn);
+      }
     } else if ((ev.key === "Enter" || ev.key === "o") && focusedIdx >= 0) {
       const link = rows[focusedIdx].querySelector("a.entry-title");
       if (link && link.href) {

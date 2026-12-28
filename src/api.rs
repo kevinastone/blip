@@ -4,6 +4,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use crate::dispatch::{DispatchReceipt, TargetSummary};
 use crate::domain::{
     BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
     EntrySortOrder, EntryStatusFilter, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
@@ -18,6 +19,7 @@ pub fn router() -> Router<AppService> {
         .route("/readyz", get(readyz))
         .route("/api/v1/status", get(status))
         .route("/api/v1/tags", get(list_tags))
+        .route("/api/v1/targets", get(list_targets))
         .route(
             "/api/v1/watchlists",
             get(list_watchlists).post(create_watchlist),
@@ -34,6 +36,7 @@ pub fn router() -> Router<AppService> {
         .route("/api/v1/entries", get(list_entries))
         .route("/api/v1/entries/mark-read", post(bulk_mark_read))
         .route("/api/v1/entries/{id}", get(get_entry).patch(update_entry))
+        .route("/api/v1/entries/{id}/dispatch", post(dispatch_entry))
 }
 
 #[derive(Serialize)]
@@ -256,6 +259,36 @@ async fn bulk_mark_read(
     let counts = svc.entry_counts().await?;
     Ok(Json(BulkMarkReadResponse {
         marked_read,
+        counts,
+    }))
+}
+
+async fn list_targets(State(svc): State<AppService>) -> Json<Vec<TargetSummary>> {
+    Json(svc.list_targets())
+}
+
+#[derive(Deserialize)]
+struct DispatchRequest {
+    target_id: String,
+}
+
+#[derive(Serialize)]
+struct DispatchResponse {
+    receipt: DispatchReceipt,
+    entry: Entry,
+    counts: EntryCounts,
+}
+
+async fn dispatch_entry(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Json(req): Json<DispatchRequest>,
+) -> AppResult<Json<DispatchResponse>> {
+    let (receipt, entry) = svc.dispatch_entry(id, &req.target_id).await?;
+    let counts = svc.entry_counts().await?;
+    Ok(Json(DispatchResponse {
+        receipt,
+        entry,
         counts,
     }))
 }

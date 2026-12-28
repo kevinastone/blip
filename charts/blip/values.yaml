@@ -58,6 +58,23 @@ secretWatchlists: []
   #   poll_interval_secs: 900
   #   enabled: true
 
+# Optional chart-managed Secret (`30-targets.yaml`) projected into `/etc/blip/conf.d`
+# for SABnzbd, qBittorrent, and Webhook dispatchers.
+secretTargets: []
+  # - id: sabnzbd
+  #   name: SABnzbd
+  #   kind: sabnzbd
+  #   url: http://sabnzbd.media.svc:8080
+  #   api_key: replace-me
+  #   auto_mark_read: true
+  # - id: qbittorrent
+  #   name: qBittorrent
+  #   kind: qbittorrent
+  #   url: http://qbittorrent.media.svc:8080
+  #   username: admin
+  #   password: replace-me
+  #   auto_mark_read: true
+
 # Names of existing Kubernetes Secrets (e.g. from SOPS / ExternalSecrets / SealedSecrets)
 # containing `*.yaml` / `*.toml` config fragments (such as `20-watchlists.yaml`)
 # to project into `/etc/blip/conf.d`.
