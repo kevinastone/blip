@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
 use rand::RngExt;
@@ -9,22 +9,29 @@ use tokio::task::JoinSet;
 use crate::config::{PollingConfig, RetentionConfig};
 use crate::domain::{PollOutcome, Watchlist};
 use crate::feeds::{FeedFetcher, FetchError, FetchResult};
+use crate::metrics::MetricsRegistry;
 use crate::store::Store;
 
 #[derive(Clone)]
 pub struct PollerHandle {
     wake: Arc<Notify>,
+    metrics: MetricsRegistry,
 }
 
 impl PollerHandle {
     pub fn new() -> Self {
         Self {
             wake: Arc::new(Notify::new()),
+            metrics: MetricsRegistry::new(),
         }
     }
 
     pub fn trigger_now(&self) {
         self.wake.notify_one();
+    }
+
+    pub fn metrics(&self) -> &MetricsRegistry {
+        &self.metrics
     }
 }
 
@@ -46,8 +53,9 @@ pub fn spawn_background_workers(
         let poll_store = store.clone();
         let poll_fetcher = fetcher;
         let wake = handle.wake.clone();
+        let poll_metrics = handle.metrics.clone();
         tokio::spawn(async move {
-            run_poller_loop(poll_store, poll_fetcher, polling_cfg, wake).await;
+            run_poller_loop(poll_store, poll_fetcher, polling_cfg, wake, poll_metrics).await;
         });
     } else {
         tracing::info!("background feed polling disabled by configuration");
@@ -55,8 +63,9 @@ pub fn spawn_background_workers(
 
     if retention_cfg.enabled {
         let ret_store = store;
+        let ret_metrics = handle.metrics.clone();
         tokio::spawn(async move {
-            run_retention_loop(ret_store, retention_cfg).await;
+            run_retention_loop(ret_store, retention_cfg, ret_metrics).await;
         });
     }
 
@@ -68,6 +77,7 @@ async fn run_poller_loop(
     fetcher: FeedFetcher,
     cfg: PollingConfig,
     wake: Arc<Notify>,
+    metrics: MetricsRegistry,
 ) {
     let semaphore = Arc::new(Semaphore::new(cfg.concurrency));
     let mut ticker = tokio::time::interval(Duration::from_secs(cfg.tick_secs));
@@ -86,7 +96,9 @@ async fn run_poller_loop(
             _ = wake.notified() => {}
         }
 
-        if let Err(err) = poll_due_batch(&store, &fetcher, &cfg, &semaphore).await {
+        if let Err(err) =
+            poll_due_batch_with_metrics(&store, &fetcher, &cfg, &semaphore, Some(&metrics)).await
+        {
             tracing::error!(error = %err, "error while polling due watchlists");
         }
     }
@@ -97,6 +109,16 @@ pub async fn poll_due_batch(
     fetcher: &FeedFetcher,
     cfg: &PollingConfig,
     semaphore: &Arc<Semaphore>,
+) -> anyhow::Result<usize> {
+    poll_due_batch_with_metrics(store, fetcher, cfg, semaphore, None).await
+}
+
+pub async fn poll_due_batch_with_metrics(
+    store: &Store,
+    fetcher: &FeedFetcher,
+    cfg: &PollingConfig,
+    semaphore: &Arc<Semaphore>,
+    metrics: Option<&MetricsRegistry>,
 ) -> anyhow::Result<usize> {
     let batch_limit = (cfg.concurrency as u64).saturating_mul(4).max(8);
     let due = store.list_due_watchlists(Utc::now(), batch_limit).await?;
@@ -112,10 +134,11 @@ pub async fn poll_due_batch(
         let st = store.clone();
         let ft = fetcher.clone();
         let c = cfg.clone();
+        let m = metrics.cloned();
 
         tasks.spawn(async move {
             let _permit = permit;
-            poll_single_watchlist(&st, &ft, &c, &wl).await;
+            poll_single_watchlist_with_metrics(&st, &ft, &c, &wl, m.as_ref()).await;
         });
     }
 
@@ -134,6 +157,17 @@ pub async fn poll_single_watchlist(
     cfg: &PollingConfig,
     wl: &Watchlist,
 ) {
+    poll_single_watchlist_with_metrics(store, fetcher, cfg, wl, None).await;
+}
+
+async fn poll_single_watchlist_with_metrics(
+    store: &Store,
+    fetcher: &FeedFetcher,
+    cfg: &PollingConfig,
+    wl: &Watchlist,
+    metrics: Option<&MetricsRegistry>,
+) {
+    let started = Instant::now();
     let polled_at = Utc::now();
     let base_interval = i64::from(wl.effective_poll_interval_secs.max(30));
 
@@ -144,15 +178,19 @@ pub async fn poll_single_watchlist(
             wl.last_modified.as_deref(),
         )
         .await;
+    let elapsed = started.elapsed();
 
-    let outcome = match res {
+    let (outcome, kind) = match res {
         Ok(FetchResult::NotModified) => {
             let next_poll_at = polled_at + jittered_delta(base_interval, cfg.jitter_ratio);
             tracing::debug!(watchlist_id = wl.id, title = %wl.title, "feed not modified (304)");
-            PollOutcome::NotModified {
-                polled_at,
-                next_poll_at,
-            }
+            (
+                PollOutcome::NotModified {
+                    polled_at,
+                    next_poll_at,
+                },
+                "not_modified",
+            )
         }
         Ok(FetchResult::Fetched {
             feed,
@@ -160,15 +198,18 @@ pub async fn poll_single_watchlist(
             last_modified,
         }) => {
             let next_poll_at = polled_at + jittered_delta(base_interval, cfg.jitter_ratio);
-            PollOutcome::Success {
-                discovered_title: feed.title,
-                site_url: feed.site_url,
-                etag,
-                last_modified,
-                entries: feed.entries,
-                polled_at,
-                next_poll_at,
-            }
+            (
+                PollOutcome::Success {
+                    discovered_title: feed.title,
+                    site_url: feed.site_url,
+                    etag,
+                    last_modified,
+                    entries: feed.entries,
+                    polled_at,
+                    next_poll_at,
+                },
+                "fetched",
+            )
         }
         Err(err) => {
             let retry_hint = match &err {
@@ -191,25 +232,39 @@ pub async fn poll_single_watchlist(
                 backoff_secs,
                 "feed poll failed"
             );
-            PollOutcome::Failure {
-                error: err.to_string(),
-                polled_at,
-                next_poll_at,
-            }
+            (
+                PollOutcome::Failure {
+                    error: err.to_string(),
+                    polled_at,
+                    next_poll_at,
+                },
+                "error",
+            )
         }
     };
 
     match store.record_poll_outcome(wl.id, outcome).await {
-        Ok(inserted) if inserted > 0 => {
-            tracing::info!(
-                watchlist_id = wl.id,
-                title = %wl.title,
-                new_entries = inserted,
-                "imported new feed entries"
-            );
+        Ok(inserted) => {
+            if let Some(m) = metrics {
+                match kind {
+                    "fetched" => m.record_poll_fetched(elapsed, inserted as u64),
+                    "not_modified" => m.record_poll_not_modified(elapsed),
+                    _ => m.record_poll_error(elapsed),
+                }
+            }
+            if inserted > 0 {
+                tracing::info!(
+                    watchlist_id = wl.id,
+                    title = %wl.title,
+                    new_entries = inserted,
+                    "imported new feed entries"
+                );
+            }
         }
-        Ok(_) => {}
         Err(err) => {
+            if let Some(m) = metrics {
+                m.record_poll_error(elapsed);
+            }
             tracing::error!(
                 watchlist_id = wl.id,
                 title = %wl.title,
@@ -244,7 +299,7 @@ fn compute_backoff_secs(
     }
 }
 
-async fn run_retention_loop(store: Store, cfg: RetentionConfig) {
+async fn run_retention_loop(store: Store, cfg: RetentionConfig, metrics: MetricsRegistry) {
     let mut ticker = tokio::time::interval(Duration::from_secs(cfg.sweep_interval_secs));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -253,6 +308,7 @@ async fn run_retention_loop(store: Store, cfg: RetentionConfig) {
         let cutoff = Utc::now() - TimeDelta::days(cfg.prune_read_after_days);
         match store.prune_old_entries(cutoff).await {
             Ok(pruned) if pruned > 0 => {
+                metrics.record_retention_pruned(pruned);
                 tracing::info!(
                     pruned,
                     older_than_days = cfg.prune_read_after_days,

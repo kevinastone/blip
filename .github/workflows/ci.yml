@@ -88,7 +88,8 @@ jobs:
             --set 'extraConfigSecrets[0].name=blip-watchlists' \
             --set ingress.enabled=true \
             --set httpRoute.enabled=true \
-            --set networkPolicy.enabled=true > /dev/null
+            --set networkPolicy.enabled=true \
+            --set metrics.serviceMonitor.enabled=true > /dev/null
           helm template blip charts/blip --set sqlite.persistence.enabled=true > /dev/null
 
   build-image:

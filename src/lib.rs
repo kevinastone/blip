@@ -5,14 +5,17 @@ pub mod domain;
 pub mod entities;
 pub mod error;
 pub mod feeds;
+pub mod metrics;
 pub mod migrator;
 pub mod poller;
 pub mod service;
 pub mod store;
 pub mod web;
 
+use std::time::Instant;
+
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::header::{HeaderName, HeaderValue};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -20,18 +23,41 @@ use axum::response::{IntoResponse, Response};
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
+use crate::metrics::MetricsRegistry;
 use crate::service::AppService;
 
 const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 pub fn build_router(service: AppService) -> Router {
+    let metrics = service.metrics().clone();
     Router::new()
         .merge(api::router())
         .merge(web::router())
+        .layer(middleware::from_fn_with_state(metrics, track_http_metrics))
         .layer(middleware::from_fn(csrf_and_security_headers))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(service)
+}
+
+async fn track_http_metrics(
+    State(metrics): State<MetricsRegistry>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let method = req.method().as_str().to_string();
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|p| p.as_str().to_string())
+        .unwrap_or_else(|| "unmatched".to_string());
+    let started = Instant::now();
+
+    let resp = next.run(req).await;
+    if route != "/metrics" {
+        metrics.record_http_request(&method, &route, resp.status().as_u16(), started.elapsed());
+    }
+    resp
 }
 
 async fn csrf_and_security_headers(req: Request, next: Next) -> Response {

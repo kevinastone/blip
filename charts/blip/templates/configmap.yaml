@@ -32,6 +32,8 @@ data:
       mode: {{ .Values.config.reconcile.mode | quote }}
     ui:
       default_sort: {{ .Values.config.ui.defaultSort | quote }}
+    metrics:
+      enabled: {{ .Values.metrics.enabled }}
     {{- with .Values.config.watchlists }}
     watchlists:
       {{- toYaml . | nindent 6 }}

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::config::{AppConfig, ReconcileMode};
+use crate::config::{AppConfig, ReconcileMode, TargetKind};
 use crate::dispatch::{DispatchReceipt, Dispatcher, TargetSummary};
 use crate::domain::{
     BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
@@ -8,6 +8,7 @@ use crate::domain::{
 };
 use crate::error::{AppError, AppResult};
 use crate::feeds::{FeedFetcher, ParsedFeed};
+use crate::metrics::MetricsRegistry;
 use crate::poller::PollerHandle;
 use crate::store::{NewWatchlistRow, Store, fallback_title_for_url, normalize_url_str};
 
@@ -17,6 +18,7 @@ pub struct AppService {
     fetcher: FeedFetcher,
     dispatcher: Dispatcher,
     poller: PollerHandle,
+    metrics: MetricsRegistry,
     config: Arc<AppConfig>,
 }
 
@@ -28,17 +30,23 @@ impl AppService {
         poller: PollerHandle,
         config: Arc<AppConfig>,
     ) -> Self {
+        let metrics = poller.metrics().clone();
         Self {
             store,
             fetcher,
             dispatcher,
             poller,
+            metrics,
             config,
         }
     }
 
     pub fn config(&self) -> &AppConfig {
         &self.config
+    }
+
+    pub fn metrics(&self) -> &MetricsRegistry {
+        &self.metrics
     }
 
     pub fn backend_name(&self) -> &'static str {
@@ -210,7 +218,21 @@ impl AppService {
             .clone();
 
         let mut entry = self.get_entry(entry_id).await?;
-        let message = self.dispatcher.dispatch(&target, &entry).await?;
+        let target_kind = match target.kind {
+            TargetKind::Sabnzbd => "sabnzbd",
+            TargetKind::Qbittorrent => "qbittorrent",
+            TargetKind::Webhook => "webhook",
+        };
+        let message = match self.dispatcher.dispatch(&target, &entry).await {
+            Ok(msg) => {
+                self.metrics.record_dispatch(&target.id, target_kind, true);
+                msg
+            }
+            Err(err) => {
+                self.metrics.record_dispatch(&target.id, target_kind, false);
+                return Err(err);
+            }
+        };
 
         let mut auto_marked_read = false;
         if target.auto_mark_read && !entry.is_read {

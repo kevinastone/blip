@@ -1,5 +1,6 @@
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ pub fn router() -> Router<AppService> {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route("/metrics", get(prometheus_metrics))
         .route("/api/v1/status", get(status))
         .route("/api/v1/tags", get(list_tags))
         .route("/api/v1/targets", get(list_targets))
@@ -73,6 +75,27 @@ async fn readyz(State(svc): State<AppService>) -> AppResult<Json<ReadyResponse>>
         status: "ready",
         database_backend: svc.backend_name(),
     }))
+}
+
+async fn prometheus_metrics(State(svc): State<AppService>) -> AppResult<Response> {
+    if !svc.config().metrics.enabled {
+        return Ok((StatusCode::NOT_FOUND, "metrics endpoint disabled").into_response());
+    }
+
+    let watchlists = svc.list_watchlists().await?;
+    let counts = svc.entry_counts().await?;
+    let body = svc
+        .metrics()
+        .render_prometheus(svc.backend_name(), &watchlists, &counts);
+
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response())
 }
 
 async fn status(State(svc): State<AppService>) -> AppResult<Json<StatusResponse>> {

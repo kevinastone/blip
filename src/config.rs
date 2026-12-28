@@ -21,6 +21,7 @@ pub struct AppConfig {
     pub retention: RetentionConfig,
     pub reconcile: ReconcileConfig,
     pub ui: UiConfig,
+    pub metrics: MetricsConfig,
     pub watchlists: Vec<DeclarativeWatchlist>,
     pub targets: Vec<DeclarativeTarget>,
 }
@@ -29,6 +30,18 @@ pub struct AppConfig {
 #[serde(default)]
 pub struct UiConfig {
     pub default_sort: EntrySortOrder,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MetricsConfig {
+    pub enabled: bool,
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
