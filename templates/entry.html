@@ -93,13 +93,17 @@
     <dd class="meta-mono">{{ entry.infohash }}</dd>
     {% endif %}
 
-    {% if !entry.published_iso.is_empty() %}
+    {% if !entry.published_rfc3339.is_empty() %}
     <dt>Published</dt>
-    <dd class="meta-mono">{{ entry.published_iso }}</dd>
+    <dd>
+      <time datetime="{{ entry.published_rfc3339 }}" data-time-format="full">{{ entry.published_human_utc }}</time>
+    </dd>
     {% endif %}
 
     <dt>Discovered</dt>
-    <dd class="meta-mono">{{ entry.discovered_iso }}</dd>
+    <dd>
+      <time datetime="{{ entry.discovered_rfc3339 }}" data-time-format="full">{{ entry.discovered_human_utc }}</time>
+    </dd>
   </dl>
 
   <div class="detail-body">

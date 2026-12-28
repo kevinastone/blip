@@ -116,7 +116,7 @@
         <span>{{ item.category }}</span>
         {% endif %}
 
-        <span title="Entry #{{ item.id }}">{{ item.age_label }}</span>
+        <time datetime="{{ item.age_rfc3339 }}" data-time-format="tooltip" title="{{ item.age_rfc3339 }}">{{ item.age_label }}</time>
       </div>
     </div>
 

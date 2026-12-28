@@ -1,6 +1,32 @@
 (function () {
   "use strict";
 
+  function formatLocalTimes() {
+    const nodes = document.querySelectorAll("time[datetime]");
+    if (!nodes.length || typeof Intl === "undefined" || !Intl.DateTimeFormat) return;
+    const fmt = new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+    for (const el of nodes) {
+      const raw = el.getAttribute("datetime");
+      if (!raw) continue;
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) continue;
+      const formatted = fmt.format(d);
+      el.title = formatted;
+      if (el.dataset.timeFormat === "full") {
+        el.textContent = formatted;
+      }
+    }
+  }
+
+  formatLocalTimes();
+
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       await navigator.clipboard.writeText(text);

@@ -121,8 +121,11 @@ struct EntryView {
     category: String,
     infohash: String,
     summary: String,
-    published_iso: String,
-    discovered_iso: String,
+    published_rfc3339: String,
+    published_human_utc: String,
+    discovered_rfc3339: String,
+    discovered_human_utc: String,
+    age_rfc3339: String,
     age_label: String,
     is_read: bool,
     is_starred: bool,
@@ -147,11 +150,14 @@ impl From<Entry> for EntryView {
 
         let download_url = e.download_url.unwrap_or_default();
         let details_url = e.entry_url.unwrap_or_default();
-        let published_iso = e
+        let published_rfc3339 = e.published_at.map(|dt| dt.to_rfc3339()).unwrap_or_default();
+        let published_human_utc = e
             .published_at
-            .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .map(|dt| dt.format("%b %-d, %Y, %H:%M UTC").to_string())
             .unwrap_or_default();
-        let discovered_iso = e.discovered_at.format("%Y-%m-%d %H:%M:%S UTC").to_string();
+        let discovered_rfc3339 = e.discovered_at.to_rfc3339();
+        let discovered_human_utc = e.discovered_at.format("%b %-d, %Y, %H:%M UTC").to_string();
+        let age_rfc3339 = e.published_at.unwrap_or(e.discovered_at).to_rfc3339();
 
         Self {
             id: e.id,
@@ -171,8 +177,11 @@ impl From<Entry> for EntryView {
             category: e.category.unwrap_or_default(),
             infohash: e.infohash.unwrap_or_default(),
             summary: e.summary.unwrap_or_default(),
-            published_iso,
-            discovered_iso,
+            published_rfc3339,
+            published_human_utc,
+            discovered_rfc3339,
+            discovered_human_utc,
+            age_rfc3339,
             age_label,
             is_read: e.is_read,
             is_starred: e.is_starred,
