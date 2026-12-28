@@ -16,6 +16,7 @@ use crate::service::AppService;
 
 const APP_CSS: &str = include_str!("../static/app.css");
 const APP_JS: &str = include_str!("../static/app.js");
+const FAVICON_SVG: &str = include_str!("../static/favicon.svg");
 
 pub fn router() -> Router<AppService> {
     Router::new()
@@ -25,8 +26,16 @@ pub fn router() -> Router<AppService> {
             "/watchlists",
             get(watchlists_page).post(create_watchlist_form),
         )
+        .route("/favicon.svg", get(serve_favicon))
         .route("/static/app.css", get(serve_css))
         .route("/static/app.js", get(serve_js))
+}
+
+async fn serve_favicon() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+        FAVICON_SVG,
+    )
 }
 
 async fn serve_css() -> impl IntoResponse {
