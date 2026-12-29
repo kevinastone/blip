@@ -1,13 +1,32 @@
-import { svelte } from '@sveltejs/vite-plugin-svelte'
+import adapter from '@sveltejs/adapter-static'
+import { sveltekit } from '@sveltejs/kit/vite'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vitest/config'
 
 const backend = 'http://127.0.0.1:8080'
 
 export default defineConfig({
-  root: 'web',
-  cacheDir: '../node_modules/.vite',
-  plugins: [svelte({ configFile: '../svelte.config.js' }), tailwindcss()],
+  plugins: [
+    sveltekit({
+      adapter: adapter({
+        pages: 'dist',
+        assets: 'dist',
+        fallback: 'index.html',
+      }),
+      appDir: 'assets',
+      files: {
+        src: 'web',
+        assets: 'web/public',
+      },
+      csp: {
+        mode: 'hash',
+        directives: {
+          'script-src': ['self'],
+        },
+      },
+    }),
+    tailwindcss(),
+  ],
   resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
   server: {
     proxy: {
@@ -17,13 +36,9 @@ export default defineConfig({
       '/metrics': backend,
     },
   },
-  build: {
-    outDir: '../dist',
-    emptyOutDir: true,
-  },
   test: {
     environment: 'happy-dom',
-    setupFiles: ['./test-setup.ts'],
-    include: ['**/*.test.ts'],
+    setupFiles: ['./web/test-setup.ts'],
+    include: ['web/**/*.test.ts'],
   },
 })

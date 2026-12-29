@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use axum::Router;
 use axum::extract::Path;
 use axum::http::{HeaderValue, StatusCode, Uri, header};
@@ -13,6 +15,54 @@ struct StaticAssets;
 
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
 const NO_CACHE: &str = "no-cache";
+
+static CSP_HEADER: LazyLock<HeaderValue> = LazyLock::new(|| {
+    let script_hashes = extract_index_script_hashes();
+    let script_src = if script_hashes.is_empty() {
+        "script-src 'self'".to_string()
+    } else {
+        format!("script-src 'self' {}", script_hashes.join(" "))
+    };
+    let value = format!(
+        "default-src 'self'; {script_src}; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    );
+    HeaderValue::from_str(&value).expect("valid CSP header value")
+});
+
+/// Returns the strict Content-Security-Policy header, automatically allowing any
+/// `'sha256-...'` script hash emitted by SvelteKit's static SPA bootstrap in `dist/index.html`.
+pub fn csp_header_value() -> &'static HeaderValue {
+    &CSP_HEADER
+}
+
+fn extract_index_script_hashes() -> Vec<String> {
+    let Some(index) = StaticAssets::get("index.html") else {
+        return Vec::new();
+    };
+    let Ok(html) = std::str::from_utf8(&index.data) else {
+        return Vec::new();
+    };
+
+    let mut hashes = Vec::new();
+    let mut rest = html;
+    while let Some(pos) = rest.find("'sha256-") {
+        rest = &rest[pos + 1..];
+        let Some(end) = rest.find('\'') else {
+            break;
+        };
+        let token = &rest[..end];
+        let digest = &token["sha256-".len()..];
+        if !digest.is_empty()
+            && digest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        {
+            hashes.push(format!("'{token}'"));
+        }
+        rest = &rest[end + 1..];
+    }
+    hashes
+}
 
 pub fn router() -> Router<AppService> {
     Router::new()

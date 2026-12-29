@@ -239,7 +239,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains(r#"<div id="app"></div>"#));
+        assert!(html.contains("__sveltekit_"));
     }
 
     let detail_api_resp = app

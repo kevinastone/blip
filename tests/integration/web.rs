@@ -157,6 +157,7 @@ async fn embedded_vite_spa_assets_fallback_and_strict_csp() {
             .to_str()
             .unwrap();
         assert!(csp.contains("style-src 'self'"));
+        assert!(csp.contains("script-src 'self' 'sha256-"));
         assert!(!csp.contains("unsafe-inline"));
 
         let html = String::from_utf8(
@@ -168,15 +169,15 @@ async fn embedded_vite_spa_assets_fallback_and_strict_csp() {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains(r#"<div id="app"></div>"#));
+        assert!(html.contains("__sveltekit_"));
         assert!(!html.contains("style=\""));
         if uri == "/" {
             index_html = html;
         }
     }
 
-    // 2. Hashed Vite JS and CSS bundles referenced by index.html are served with immutable caching
-    let asset_re = Regex::new(r#"(?:/assets/[A-Za-z0-9._-]+\.(?:js|css))"#).unwrap();
+    // 2. Hashed SvelteKit JS and CSS bundles referenced by index.html are served with immutable caching
+    let asset_re = Regex::new(r#"(?:/assets/[A-Za-z0-9._/-]+\.(?:js|css))"#).unwrap();
     let asset_paths: Vec<&str> = asset_re
         .find_iter(&index_html)
         .map(|m| m.as_str())

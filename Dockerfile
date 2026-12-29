@@ -9,7 +9,7 @@ RUN mise trust && mise install node pnpm
 COPY pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
-COPY vite.config.ts svelte.config.js tsconfig.json ./
+COPY vite.config.ts tsconfig.json ./
 COPY web ./web
 RUN pnpm run build
 

@@ -1,6 +1,7 @@
 /target
 /node_modules
 /dist
+/.svelte-kit
 **/*.rs.bk
 *.db
 *.db-shm

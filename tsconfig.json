@@ -1,14 +1,12 @@
 {
-  "extends": "@tsconfig/svelte/tsconfig.json",
+  "extends": "$app/tsconfig",
   "compilerOptions": {
     "target": "es2023",
     "module": "esnext",
-    "types": ["svelte", "vite/client"],
-    "allowArbitraryExtensions": true,
-    "noEmit": true,
     "allowJs": true,
     "checkJs": true,
-    "moduleDetection": "force"
+    "moduleDetection": "force",
+    "strict": true
   },
-  "include": ["web/**/*.ts", "web/**/*.js", "web/**/*.svelte", "vite.config.ts"]
+  "include": ["web", "vite.config.ts"]
 }
