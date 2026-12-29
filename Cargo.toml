@@ -18,6 +18,7 @@ quick-xml = "0.43"
 rand = "0.10"
 regex = "1.13"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "deflate", "json", "cookies", "multipart", "query", "form"] }
+rust-embed = { version = "8.14.0", features = ["mime-guess"] }
 sea-orm = { version = "2.0", default-features = false, features = [
     "sqlx-postgres",
     "sqlx-sqlite",
