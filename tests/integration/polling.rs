@@ -215,70 +215,55 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_eq!(counts.unread, 1);
     assert_eq!(counts.total, 1);
 
-    // 6. Verify SSR pages render 200 OK with expected content
-    let ssr_resp = app
-        .clone()
-        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(ssr_resp.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        ssr_resp
-            .into_body()
-            .collect()
-            .await
-            .unwrap()
-            .to_bytes()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains("Copy Link"));
-    assert!(html.contains("Original ↗"));
-    assert!(html.contains("MAGNET"));
-    assert!(html.contains("/entries/"));
-
-    // Verify entry detail page renders 200 OK with metadata and original URL
+    // 6. Verify SPA routes serve embedded index.html and /api/v1/entries/{id} returns full metadata
     let remaining_id = store
         .list_entries(&EntryFilter::default())
         .await
         .unwrap()
         .entries[0]
         .id;
-    let detail_resp = app
+
+    for spa_uri in ["/", &format!("/entries/{remaining_id}"), "/watchlists"] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(spa_uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(r#"<div id="app"></div>"#));
+    }
+
+    let detail_api_resp = app
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/entries/{remaining_id}"))
+                .uri(format!("/api/v1/entries/{remaining_id}"))
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(detail_resp.status(), StatusCode::OK);
-    let detail_html = String::from_utf8(
-        detail_resp
+    assert_eq!(detail_api_resp.status(), StatusCode::OK);
+    let detail_json: serde_json::Value = serde_json::from_slice(
+        &detail_api_resp
             .into_body()
             .collect()
             .await
             .unwrap()
-            .to_bytes()
-            .to_vec(),
+            .to_bytes(),
     )
     .unwrap();
-    assert!(detail_html.contains("Original ↗"));
-    assert!(detail_html.contains("Infohash"));
-
-    let wl_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/watchlists")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(wl_resp.status(), StatusCode::OK);
+    assert!(detail_json["entry_url"].is_string());
+    assert!(detail_json["infohash"].is_string());
 
     // 7. Bulk mark remaining unread entry read
     let resp = app

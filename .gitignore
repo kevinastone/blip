@@ -1,4 +1,6 @@
 /target
+/node_modules
+/dist
 **/*.rs.bk
 *.db
 *.db-shm

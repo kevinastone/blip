@@ -1,4 +1,18 @@
 # syntax=docker/dockerfile:1
+FROM ghcr.io/jdx/mise:debian AS frontend
+
+WORKDIR /app
+
+COPY mise.toml package.json ./
+RUN mise trust && mise install node pnpm
+
+COPY pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY vite.config.ts svelte.config.js tsconfig.json ./
+COPY web ./web
+RUN pnpm run build
+
 FROM rust:1-trixie AS builder
 
 RUN apt-get update && \
@@ -9,16 +23,15 @@ WORKDIR /app
 
 # Cache dependency compilation
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir -p src && \
+RUN mkdir -p src dist && \
     touch src/lib.rs && \
     echo "fn main() {}" > src/main.rs && \
     cargo build --release --locked && \
     rm -rf src
 
-# Build final statically-templated binary
+# Build final binary with embedded SPA assets
 COPY src ./src
-COPY templates ./templates
-COPY static ./static
+COPY --from=frontend /app/dist ./dist
 RUN touch src/lib.rs src/main.rs && cargo build --release --locked --bin blip
 
 FROM gcr.io/distroless/cc-debian13:nonroot

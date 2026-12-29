@@ -223,52 +223,32 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
         .find(|e| e.payload_kind == PayloadKind::Nzb)
         .expect("nzb entry");
 
-    // Verify contextual buttons on /entries/{id}:
-    // - Magnet entry shows qBittorrent + Webhook, NOT SABnzbd
-    // - NZB entry shows SABnzbd + Webhook, NOT qBittorrent
-    let magnet_html = String::from_utf8(
-        app.clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/entries/{}", magnet_entry.id))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-            .into_body()
+    // Verify contextual target matching for the SPA:
+    // - Magnet entry matches qBittorrent + Webhook, NOT SABnzbd
+    // - NZB entry matches SABnzbd + Webhook, NOT qBittorrent
+    let targets_json: Vec<serde_json::Value> = serde_json::from_str(&targets_body).unwrap();
+    let matching_names = |kind: &str| -> Vec<&str> {
+        targets_json
+            .iter()
+            .filter(|t| {
+                t["payload_kinds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|k| k == kind)
+            })
+            .map(|t| t["name"].as_str().unwrap())
             .collect()
-            .await
-            .unwrap()
-            .to_bytes()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(magnet_html.contains("→ qBittorrent"));
-    assert!(magnet_html.contains("→ Webhook"));
-    assert!(!magnet_html.contains("→ SABnzbd"));
+    };
+    let magnet_targets = matching_names("magnet");
+    assert!(magnet_targets.contains(&"qBittorrent"));
+    assert!(magnet_targets.contains(&"Webhook"));
+    assert!(!magnet_targets.contains(&"SABnzbd"));
 
-    let nzb_html = String::from_utf8(
-        app.clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/entries/{}", nzb_entry.id))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-            .into_body()
-            .collect()
-            .await
-            .unwrap()
-            .to_bytes()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(nzb_html.contains("→ SABnzbd"));
-    assert!(nzb_html.contains("→ Webhook"));
-    assert!(!nzb_html.contains("→ qBittorrent"));
+    let nzb_targets = matching_names("nzb");
+    assert!(nzb_targets.contains(&"SABnzbd"));
+    assert!(nzb_targets.contains(&"Webhook"));
+    assert!(!nzb_targets.contains(&"qBittorrent"));
 
     // Dispatch Magnet -> qBittorrent (auto_mark_read = true)
     let qbit_resp = app
