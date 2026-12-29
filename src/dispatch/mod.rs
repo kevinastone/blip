@@ -173,7 +173,7 @@ impl Dispatcher {
     ) -> AppResult<String> {
         let api_key = sab.api_key.to_string();
         let api_url = format!("{}/api", sab.url.trim_end_matches('/'));
-        let category = clean_opt_str(sab.category.as_deref());
+        let category = sab.category.as_ref().map(ToString::to_string);
 
         let resp = if sab.proxy_fetch {
             let file_part = self
@@ -326,8 +326,8 @@ impl Dispatcher {
             form = form.text("urls", download_url.to_string());
         }
 
-        if let Some(cat) = clean_opt_str(qbit.category.as_deref()) {
-            form = form.text("category", cat);
+        if let Some(cat) = qbit.category.as_ref() {
+            form = form.text("category", cat.to_string());
         }
 
         if !qbit.tags.is_empty() {

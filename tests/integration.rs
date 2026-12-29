@@ -160,15 +160,15 @@ async fn declarative_reconcile_inheritance_and_strict_pruning() {
     let declared = vec![
         WatchlistSpec {
             url: SecretFeedUrl::parse("https://example.org/rss1.xml").unwrap(),
-            title: Some("Declarative Feed 1".to_string()),
-            tag: Some("movies".to_string()),
+            title: Some("Declarative Feed 1".parse().unwrap()),
+            tag: Some("movies".parse().unwrap()),
             poll_interval_secs: None, // inherits global default!
             enabled: true,
         },
         WatchlistSpec {
             url: SecretFeedUrl::parse("https://example.org/rss2.xml").unwrap(),
-            title: Some("Declarative Feed 2".to_string()),
-            tag: Some("tv".to_string()),
+            title: Some("Declarative Feed 2".parse().unwrap()),
+            tag: Some("tv".parse().unwrap()),
             poll_interval_secs: Some(PollInterval::try_new(600).unwrap()),
             enabled: true,
         },
@@ -734,8 +734,8 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
             },
             driver: TargetDriver::Sabnzbd(SabnzbdTarget {
                 url: HttpUrl::parse(&sab_server.uri()).unwrap(),
-                api_key: NonEmptyString::try_new("sab-secret-key").unwrap(),
-                category: Some("uhd".to_string()),
+                api_key: "sab-secret-key".parse().unwrap(),
+                category: Some("uhd".parse().unwrap()),
                 proxy_fetch: false,
             }),
         },
@@ -752,7 +752,7 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
                     username: "admin".to_string(),
                     password: "adminpass".to_string(),
                 }),
-                category: Some("isos".to_string()),
+                category: Some("isos".parse().unwrap()),
                 tags: vec!["blip".to_string()],
                 paused: true,
                 proxy_fetch: false,
@@ -1238,8 +1238,8 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
         .reconcile_watchlists(
             &[WatchlistSpec {
                 url: SecretFeedUrl::parse("https://declarative.example/rss.xml").unwrap(),
-                title: Some("Declarative Watchlist".to_string()),
-                tag: Some("config".to_string()),
+                title: Some("Declarative Watchlist".parse().unwrap()),
+                tag: Some("config".parse().unwrap()),
                 poll_interval_secs: None,
                 enabled: true,
             }],
@@ -1402,7 +1402,7 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         .create_watchlist(
             WatchlistSpec {
                 url: SecretFeedUrl::parse("https://rss.knaben.org/test").unwrap(),
-                title: Some("Knaben".to_string()),
+                title: Some("Knaben".parse().unwrap()),
                 tag: None,
                 poll_interval_secs: None,
                 enabled: true,
@@ -1547,8 +1547,8 @@ async fn run_window_retention_for_database(db_url: &str) {
         .create_watchlist(
             WatchlistSpec {
                 url: SecretFeedUrl::parse("https://slow.example/rss.xml").unwrap(),
-                title: Some("Slow 6-Month Feed".to_string()),
-                tag: Some("releases".to_string()),
+                title: Some("Slow 6-Month Feed".parse().unwrap()),
+                tag: Some("releases".parse().unwrap()),
                 poll_interval_secs: None,
                 enabled: true,
             },
@@ -1561,8 +1561,8 @@ async fn run_window_retention_for_database(db_url: &str) {
         .create_watchlist(
             WatchlistSpec {
                 url: SecretFeedUrl::parse("https://fast.example/rss.xml").unwrap(),
-                title: Some("High-Volume Daily Feed".to_string()),
-                tag: Some("daily".to_string()),
+                title: Some("High-Volume Daily Feed".parse().unwrap()),
+                tag: Some("daily".parse().unwrap()),
                 poll_interval_secs: None,
                 enabled: true,
             },
@@ -1791,8 +1791,8 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
         .create_watchlist(
             WatchlistSpec {
                 url: SecretFeedUrl::parse(&format!("{}/preview.xml", mock_server.uri())).unwrap(),
-                title: Some("HTMX Test Feed".to_string()),
-                tag: Some("isos".to_string()),
+                title: Some("HTMX Test Feed".parse().unwrap()),
+                tag: Some("isos".parse().unwrap()),
                 poll_interval_secs: None,
                 enabled: true,
             },

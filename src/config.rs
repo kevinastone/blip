@@ -9,34 +9,16 @@ use figment::providers::{Env, Format, Json, Serialized, Toml};
 use nutype::nutype;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_with::{DefaultOnError, serde_as};
 
+pub use crate::domain::NonEmptyString;
 use crate::domain::{
     Entry, EntrySortOrder, HttpUrl, PayloadKind, PollInterval, WatchlistSpec, clean_opt_str,
-    deserialize_opt_trimmed,
 };
 
 fn default_true() -> bool {
     true
 }
-
-#[nutype(
-    sanitize(trim),
-    validate(not_empty),
-    derive(
-        Debug,
-        Clone,
-        PartialEq,
-        Eq,
-        Hash,
-        Display,
-        AsRef,
-        Deref,
-        Into,
-        Serialize,
-        Deserialize,
-    )
-)]
-pub struct NonEmptyString(String);
 
 #[nutype(
     validate(greater_or_equal = 1),
@@ -346,13 +328,15 @@ impl TargetRouting {
     }
 }
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SabnzbdTarget {
     pub url: HttpUrl,
     pub api_key: NonEmptyString,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub category: Option<String>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub category: Option<NonEmptyString>,
     /// When true, blip downloads the `.nzb` bytes and uploads via `mode=addfile`.
     #[serde(default)]
     pub proxy_fetch: bool,
@@ -371,14 +355,16 @@ pub enum QbittorrentAuth {
     },
 }
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QbittorrentTarget {
     pub url: HttpUrl,
     #[serde(default)]
     pub auth: Option<QbittorrentAuth>,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub category: Option<String>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub category: Option<NonEmptyString>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]

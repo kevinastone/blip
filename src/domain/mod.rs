@@ -1,7 +1,8 @@
 mod types;
 
-pub(crate) use types::deserialize_opt_trimmed;
-pub use types::{HttpUrl, PayloadUrl, PollInterval, SanitizedHtml, SecretFeedUrl, clean_opt_str};
+pub use types::{
+    HttpUrl, NonEmptyString, PayloadUrl, PollInterval, SanitizedHtml, SecretFeedUrl, clean_opt_str,
+};
 
 use std::ops::Deref;
 use std::str::FromStr;
@@ -9,8 +10,6 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_with::{DefaultOnError, DisplayFromStr, NoneAsEmptyString, PickFirst, serde_as};
-
-use types::{deserialize_double_opt_trimmed, deserialize_opt_non_empty_title};
 
 fn default_true() -> bool {
     true
@@ -58,10 +57,12 @@ pub struct CacheValidators {
 #[serde(deny_unknown_fields)]
 pub struct WatchlistSpec {
     pub url: SecretFeedUrl,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub title: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub tag: Option<String>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub title: Option<NonEmptyString>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub tag: Option<NonEmptyString>,
     /// Optional per-watchlist override; when `None`, dynamically inherits `polling.default_interval_secs`.
     #[serde(default)]
     #[serde_as(deserialize_as = "PickFirst<(_, NoneAsEmptyString)>")]
@@ -73,7 +74,8 @@ pub struct WatchlistSpec {
 impl WatchlistSpec {
     pub fn resolved_title(&self) -> String {
         self.title
-            .clone()
+            .as_ref()
+            .map(ToString::to_string)
             .unwrap_or_else(|| self.url.fallback_title())
     }
 }
@@ -125,11 +127,11 @@ pub struct DueWatchlist {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateWatchlistInput {
-    #[serde(default, deserialize_with = "deserialize_opt_non_empty_title")]
-    pub title: Option<String>,
+    #[serde(default)]
+    pub title: Option<NonEmptyString>,
     pub url: Option<SecretFeedUrl>,
-    #[serde(default, deserialize_with = "deserialize_double_opt_trimmed")]
-    pub tag: Option<Option<String>>,
+    #[serde(default, with = "serde_with::rust::double_option")]
+    pub tag: Option<Option<NonEmptyString>>,
     /// `Some(None)` clears custom override back to global default; `Some(Some(v))` sets override.
     #[serde(default, with = "serde_with::rust::double_option")]
     pub poll_interval_secs: Option<Option<PollInterval>>,
@@ -289,10 +291,12 @@ pub struct EntryScope {
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnError<Option<PickFirst<(_, DisplayFromStr)>>>")]
     pub watchlist_id: Option<i64>,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub tag: Option<String>,
-    #[serde(default, alias = "query", deserialize_with = "deserialize_opt_trimmed")]
-    pub q: Option<String>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub tag: Option<NonEmptyString>,
+    #[serde(default, alias = "query")]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub q: Option<NonEmptyString>,
 }
 
 impl EntryScope {
@@ -424,20 +428,24 @@ impl EntryFilter {
 #[serde_as]
 #[derive(Debug, Default, Deserialize)]
 pub struct EntriesQuery {
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub status: Option<String>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub status: Option<NonEmptyString>,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnError<Option<PickFirst<(_, DisplayFromStr)>>>")]
     pub starred: Option<bool>,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnError<Option<PickFirst<(_, DisplayFromStr)>>>")]
     pub watchlist_id: Option<i64>,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub tag: Option<String>,
-    #[serde(default, alias = "query", deserialize_with = "deserialize_opt_trimmed")]
-    pub q: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
-    pub sort: Option<String>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub tag: Option<NonEmptyString>,
+    #[serde(default, alias = "query")]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub q: Option<NonEmptyString>,
+    #[serde(default)]
+    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
+    pub sort: Option<NonEmptyString>,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnError<Option<PickFirst<(_, DisplayFromStr)>>>")]
     pub limit: Option<u64>,

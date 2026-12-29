@@ -17,6 +17,41 @@ pub fn clean_opt_str(val: Option<&str>) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// A trimmed, guaranteed non-empty string.
+#[nutype(
+    sanitize(trim),
+    validate(not_empty),
+    derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Hash,
+        Display,
+        AsRef,
+        FromStr,
+        TryFrom,
+        Into,
+        Serialize,
+        Deserialize,
+    )
+)]
+pub struct NonEmptyString(String);
+
+impl NonEmptyString {
+    pub fn as_str(&self) -> &str {
+        self.as_ref()
+    }
+}
+
+impl std::ops::Deref for NonEmptyString {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
 /// A validated, normalized `http://` or `https://` feed URL that may embed credentials
 /// (such as API keys or passkeys).
 ///
@@ -329,44 +364,4 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
-}
-
-// --- Shared Serde boundary helpers (handles JSON, YAML, TOML, and HTML query/form strings) ---
-
-pub(crate) fn deserialize_opt_trimmed<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let opt = Option::<String>::deserialize(deserializer)?;
-    Ok(clean_opt_str(opt.as_deref()))
-}
-
-pub(crate) fn deserialize_opt_non_empty_title<'de, D>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let opt = Option::<String>::deserialize(deserializer)?;
-    match opt {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                Err(de::Error::custom("title cannot be empty"))
-            } else {
-                Ok(Some(trimmed.to_string()))
-            }
-        }
-        None => Ok(None),
-    }
-}
-
-pub(crate) fn deserialize_double_opt_trimmed<'de, D>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let inner = Option::<String>::deserialize(deserializer)?;
-    Ok(Some(clean_opt_str(inner.as_deref())))
 }

@@ -16,10 +16,10 @@ use super::migrator::Migrator;
 use crate::config::{DatabaseConfig, ReconcileMode};
 use crate::domain::{
     BulkMarkReadInput, CacheValidators, DueWatchlist, Entry, EntryContent, EntryCounts,
-    EntryFilter, EntryListPage, EntryScope, EntrySortOrder, EntryStatusFilter, HttpUrl, PageInfo,
-    PayloadKind, PayloadUrl, PollInterval, PollOutcome, PollRecord, ReconcileReport, SanitizedHtml,
-    SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistCounts,
-    WatchlistPollState, WatchlistRef, WatchlistSpec, clean_opt_str,
+    EntryFilter, EntryListPage, EntryScope, EntrySortOrder, EntryStatusFilter, HttpUrl,
+    NonEmptyString, PageInfo, PayloadKind, PayloadUrl, PollInterval, PollOutcome, PollRecord,
+    ReconcileReport, SanitizedHtml, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput,
+    Watchlist, WatchlistCounts, WatchlistPollState, WatchlistRef, WatchlistSpec, clean_opt_str,
 };
 use crate::error::{AppError, AppResult};
 
@@ -142,13 +142,13 @@ impl Store {
                 let mut changed = false;
 
                 if let Some(ref t) = spec.title
-                    && &found.title != t
+                    && found.title != t.as_str()
                 {
-                    active.title = Set(t.clone());
+                    active.title = Set(t.to_string());
                     changed = true;
                 }
-                if found.tag != spec.tag {
-                    active.tag = Set(spec.tag.clone());
+                if found.tag.as_deref() != spec.tag.as_deref() {
+                    active.tag = Set(spec.tag.as_ref().map(ToString::to_string));
                     changed = true;
                 }
                 if found.poll_interval_secs != desired_interval {
@@ -282,7 +282,7 @@ impl Store {
         let mut active: watchlists::ActiveModel = model.clone().into();
 
         if let Some(title) = input.title {
-            active.title = Set(title);
+            active.title = Set(title.into_inner());
         }
 
         if let Some(parsed_url) = input.url {
@@ -306,7 +306,7 @@ impl Store {
         }
 
         if let Some(tag) = input.tag {
-            active.tag = Set(tag);
+            active.tag = Set(tag.map(NonEmptyString::into_inner));
         }
 
         if let Some(interval_opt) = input.poll_interval_secs {
@@ -894,7 +894,7 @@ fn new_watchlist_active_model(
     watchlists::ActiveModel {
         title: Set(spec.resolved_title()),
         url: Set(spec.url.expose_secret().to_string()),
-        tag: Set(spec.tag.clone()),
+        tag: Set(spec.tag.as_ref().map(ToString::to_string)),
         poll_interval_secs: Set(spec.poll_interval_secs.map(PollInterval::as_secs)),
         enabled: Set(spec.enabled),
         managed_by_config: Set(managed_by_config),

@@ -10,7 +10,8 @@ use serde::Deserialize;
 use crate::dispatch::TargetSummary;
 use crate::domain::{
     BulkMarkReadInput, Entry, EntryContent, EntryCounts, EntryScope, EntryStatusFilter,
-    PollInterval, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, clean_opt_str,
+    NonEmptyString, PollInterval, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput,
+    clean_opt_str,
 };
 use crate::error::AppResult;
 use crate::service::AppService;
@@ -123,8 +124,8 @@ impl From<MarkReadForm> for BulkMarkReadInput {
                     .watchlist_id
                     .as_deref()
                     .and_then(|s| s.trim().parse::<i64>().ok()),
-                tag: clean_opt_str(form.tag.as_deref()),
-                q: clean_opt_str(form.q.as_deref()),
+                tag: form.tag.and_then(|s| NonEmptyString::try_new(s).ok()),
+                q: form.q.and_then(|s| NonEmptyString::try_new(s).ok()),
             },
         }
     }
@@ -141,7 +142,7 @@ struct EditWatchlistForm {
 impl EditWatchlistForm {
     fn into_update_input(self) -> Result<UpdateWatchlistInput, String> {
         let title =
-            clean_opt_str(Some(&self.title)).ok_or_else(|| "title cannot be empty".to_string())?;
+            NonEmptyString::try_new(self.title).map_err(|_| "title cannot be empty".to_string())?;
 
         let poll_interval_secs = match clean_opt_str(self.poll_interval_secs.as_deref()) {
             Some(raw) => {
@@ -163,7 +164,7 @@ impl EditWatchlistForm {
         Ok(UpdateWatchlistInput {
             title: Some(title),
             url,
-            tag: Some(clean_opt_str(self.tag.as_deref())),
+            tag: Some(self.tag.and_then(|s| NonEmptyString::try_new(s).ok())),
             poll_interval_secs,
             enabled: None,
         })
