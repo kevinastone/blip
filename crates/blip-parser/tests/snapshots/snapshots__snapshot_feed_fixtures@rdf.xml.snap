@@ -1,0 +1,31 @@
+---
+source: crates/blip-parser/tests/snapshots.rs
+expression: feed
+input_file: crates/blip-parser/tests/fixtures/rdf.xml
+---
+title: RDF Feed
+entries:
+  - guid: "https://rdf.example.org/dl/1.nzb"
+    title: RDF Release 1
+    entry_url: "https://rdf.example.org/item/1"
+    download_url: "https://rdf.example.org/dl/1.nzb"
+    payload_kind: nzb
+    size_bytes: 123456
+    seeders: ~
+    peers: ~
+    category: ~
+    infohash: ~
+    summary: ~
+    published_at: "2026-12-28T00:00:00Z"
+  - guid: "https://rdf.example.org/item/2"
+    title: RDF Release 2
+    entry_url: "https://rdf.example.org/item/2"
+    download_url: "https://rdf.example.org/item/2"
+    payload_kind: link
+    size_bytes: ~
+    seeders: ~
+    peers: ~
+    category: ~
+    infohash: ~
+    summary: ~
+    published_at: "2026-12-29T08:00:00Z"

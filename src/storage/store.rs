@@ -17,8 +17,8 @@ use crate::domain::{
     BulkMarkReadInput, CacheValidators, DueWatchlist, Entry, EntryContent, EntryCounts,
     EntryFilter, EntryListPage, EntryScope, EntrySortOrder, EntryStatusFilter, HttpUrl,
     NonEmptyString, PageInfo, PayloadKind, PayloadUrl, PollInterval, PollOutcome, PollRecord,
-    ReconcileReport, SanitizedHtml, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput,
-    Watchlist, WatchlistCounts, WatchlistPollState, WatchlistRef, WatchlistSpec, clean_opt_str,
+    ReconcileReport, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    WatchlistCounts, WatchlistPollState, WatchlistRef, WatchlistSpec, clean_opt_str,
 };
 use crate::error::{AppError, AppResult};
 
@@ -62,6 +62,7 @@ struct ExistingEntryDiffRow {
     seeders: Option<i32>,
     peers: Option<i32>,
     summary: Option<String>,
+    summary_format: Option<entries::SummaryFormat>,
 }
 
 impl Store {
@@ -506,6 +507,10 @@ impl Store {
                                 category: Set(item.category.clone()),
                                 infohash: Set(item.infohash.clone()),
                                 summary: Set(item.summary.as_ref().map(|s| s.as_str().to_string())),
+                                summary_format: Set(item
+                                    .summary
+                                    .as_ref()
+                                    .map(entries::SummaryFormat::from_summary)),
                                 published_at: Set(item.published_at),
                                 discovered_at: Set(polled_at),
                                 sort_at: Set(sort_at),
@@ -551,6 +556,7 @@ impl Store {
                         .column(entries::Column::Seeders)
                         .column(entries::Column::Peers)
                         .column(entries::Column::Summary)
+                        .column(entries::Column::SummaryFormat)
                         .filter(entries::Column::WatchlistId.eq(watchlist_id))
                         .filter(entries::Column::Guid.is_in(chunk.iter().cloned()))
                         .into_model::<ExistingEntryDiffRow>()
@@ -576,8 +582,17 @@ impl Store {
                     let next_summary = item
                         .summary
                         .as_ref()
-                        .filter(|s| existing.summary.as_deref() != Some(s.as_str()))
-                        .map(|s| s.as_str().to_string());
+                        .filter(|s| {
+                            let fmt = entries::SummaryFormat::from_summary(s);
+                            existing.summary.as_deref() != Some(s.as_str())
+                                || existing.summary_format != Some(fmt)
+                        })
+                        .map(|s| {
+                            (
+                                s.as_str().to_string(),
+                                entries::SummaryFormat::from_summary(s),
+                            )
+                        });
 
                     if next_seeders.is_none()
                         && next_peers.is_none()
@@ -598,8 +613,10 @@ impl Store {
                     if let Some(url) = backfill_entry_url {
                         upd = upd.col_expr(entries::Column::EntryUrl, Expr::value(Some(url)));
                     }
-                    if let Some(summary) = next_summary {
-                        upd = upd.col_expr(entries::Column::Summary, Expr::value(Some(summary)));
+                    if let Some((summary, format)) = next_summary {
+                        upd = upd
+                            .col_expr(entries::Column::Summary, Expr::value(Some(summary)))
+                            .col_expr(entries::Column::SummaryFormat, Expr::value(Some(format)));
                     }
                     upd.exec(&txn).await?;
                 }
@@ -959,7 +976,11 @@ fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
             peers: e.peers,
             category: e.category,
             infohash: e.infohash,
-            summary: e.summary.and_then(SanitizedHtml::from_stored),
+            summary: e.summary.and_then(|s| {
+                e.summary_format
+                    .unwrap_or(entries::SummaryFormat::Html)
+                    .into_summary(s)
+            }),
             published_at: e.published_at,
         },
         discovered_at: e.discovered_at,

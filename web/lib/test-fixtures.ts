@@ -34,7 +34,7 @@ export function makeEntry(overrides: Partial<Entry> = {}): Entry {
     entry_url: 'https://releases.example.com/nixos-26.11',
     download_url: 'magnet:?xt=urn:btih:abcdef1234567890',
     payload_kind: 'magnet',
-    summary: '<p>Official minimal ISO release.</p>',
+    summary: { html: '<p>Official minimal ISO release.</p>' },
     published_at: '2026-12-29T14:00:00Z',
     discovered_at: '2026-12-29T14:05:00Z',
     is_read: false,

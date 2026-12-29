@@ -263,8 +263,12 @@
 
     <div class="mt-3.5">
       {#if entry.summary}
-        <!-- eslint-disable-next-line svelte/no-at-html-tags -- server-side ammonia sanitized HTML -->
-        <div class="prose">{@html entry.summary}</div>
+        {#if 'html' in entry.summary}
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -- server-side ammonia sanitized HTML -->
+          <div class="prose">{@html entry.summary.html}</div>
+        {:else}
+          <div class="prose whitespace-pre-line">{entry.summary.plaintext}</div>
+        {/if}
       {:else}
         <p class="m-0 text-muted">No description or article body was provided in this RSS feed item.</p>
       {/if}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns="http://purl.org/rss/1.0/"
+         xmlns:dc="http://purl.org/dc/elements/1.1/"
+         xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>RDF Feed</title>
+    <link>https://rdf.example.org</link>
+  </channel>
+  <item>
+    <title>RDF Release 1</title>
+    <link>https://rdf.example.org/item/1</link>
+    <dc:date>2026-12-28</dc:date>
+    <media:group>
+      <media:content url="https://rdf.example.org/dl/1.nzb" type="application/x-nzb" fileSize="123456" />
+    </media:group>
+  </item>
+  <item>
+    <title>RDF Release 2</title>
+    <link>https://rdf.example.org/item/2</link>
+    <dc:date>2026-12-29T08:00:00Z</dc:date>
+  </item>
+</rdf:RDF>

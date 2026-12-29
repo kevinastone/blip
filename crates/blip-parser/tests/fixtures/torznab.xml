@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title>Torznab Search - Linux 2160p</title>
+    <link>https://torznab.example.org</link>
+    <description>Torznab search feed</description>
+    <item>
+      <title>Ubuntu.26.04.LTS.Desktop.amd64.ISO</title>
+      <guid isPermaLink="false">torznab-ubuntu-2604</guid>
+      <comments>https://torznab.example.org/details/ubuntu-2604</comments>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 +0000</pubDate>
+      <size>5368709120</size>
+      <enclosure url="https://torznab.example.org/dl/ubuntu-2604.torrent" length="5368709120" type="application/x-bittorrent" />
+      <torznab:attr name="size" value="5368709120" />
+      <torznab:attr name="seeders" value="84" />
+      <torznab:attr name="peers" value="91" />
+      <torznab:attr name="infohash" value="0123456789abcdef0123456789abcdef01234567" />
+      <torznab:attr name="magneturl" value="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Ubuntu.26.04" />
+    </item>
+    <item>
+      <title>Fedora.Workstation.43.x86_64</title>
+      <guid isPermaLink="false">torznab-fedora-43</guid>
+      <comments>https://torznab.example.org/details/fedora-43</comments>
+      <torznab:attr name="size" value="2415919104" />
+      <torznab:attr name="seeders" value="25" />
+      <torznab:attr name="infohash" value="fedcba9876543210fedcba9876543210fedcba98" />
+    </item>
+  </channel>
+</rss>

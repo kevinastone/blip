@@ -1,0 +1,20 @@
+---
+source: crates/blip-parser/tests/snapshots.rs
+expression: feed
+input_file: crates/blip-parser/tests/fixtures/atom.xml
+---
+title: Debian Releases
+entries:
+  - guid: "tag:example.org,2026:debian-13"
+    title: Debian 13.1 — Stable
+    entry_url: "https://example.org/releases/13.1"
+    download_url: "https://example.org/dl/debian-13.1.torrent"
+    payload_kind: torrent
+    size_bytes: 700000000
+    seeders: ~
+    peers: ~
+    category: Linux ISOs
+    infohash: ~
+    summary:
+      html: "<p>Full <strong>release notes</strong></p>"
+    published_at: "2026-12-28T15:00:00Z"

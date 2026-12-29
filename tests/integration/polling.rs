@@ -13,7 +13,7 @@ use blip::config::{AppConfig, JitterRatio};
 use blip::dispatch::Dispatcher;
 use blip::domain::{
     CacheValidators, EntryContent, EntryFilter, EntryStatusFilter, HttpUrl, ParsedFeed,
-    PayloadKind, PayloadUrl, PollOutcome, PollRecord, SanitizedHtml, SecretFeedUrl, WatchlistSpec,
+    PayloadKind, PayloadUrl, PollOutcome, PollRecord, SecretFeedUrl, Summary, WatchlistSpec,
 };
 use blip::ingest::{FeedFetcher, PollerHandle, poll_due_batch};
 use blip::service::AppService;
@@ -314,7 +314,9 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         peers: Some(2),
         category: None,
         infohash: None,
-        summary: SanitizedHtml::from_raw("Source: https://rss.knaben.org//3000000"),
+        summary: Some(Summary::PlainText(
+            "Source: https://rss.knaben.org//3000000".to_string(),
+        )),
         published_at: Some(now),
     };
 

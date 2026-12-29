@@ -1,0 +1,23 @@
+[package]
+name = "blip-parser"
+version = "0.2.0"
+edition.workspace = true
+description = "Streaming XML feed parser for RSS 1.0/2.0, Atom 1.0, Torznab, Newznab, and Knaben feeds"
+license.workspace = true
+publish = false
+
+[dependencies]
+ammonia = "4"
+chrono.workspace = true
+nutype.workspace = true
+quick-xml = "0.43"
+regex.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+insta = { version = "1", features = ["glob", "yaml"] }
+proptest = "1"
+rstest = "0.29"
+serde_json.workspace = true
