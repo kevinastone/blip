@@ -1,0 +1,57 @@
+@layer components {
+  .prose {
+    @apply m-0 wrap-break-word text-[14px] leading-relaxed text-ink;
+    overflow-wrap: anywhere;
+
+    a {
+      @apply text-accent underline;
+    }
+
+    p {
+      @apply mt-0 mb-2.5 last:mb-0;
+    }
+
+    ul,
+    ol {
+      @apply mt-0 mb-2.5 pl-5.5;
+    }
+
+    ul {
+      @apply list-disc;
+    }
+
+    ol {
+      @apply list-decimal;
+    }
+
+    pre,
+    code {
+      @apply rounded bg-bg font-mono text-[12.5px];
+    }
+
+    code {
+      @apply px-1 py-px;
+    }
+
+    pre {
+      @apply overflow-x-auto border border-border px-3 py-2.5;
+
+      code {
+        @apply bg-transparent p-0;
+      }
+    }
+
+    blockquote {
+      @apply mt-0 mb-2.5 border-l-3 border-border px-3 py-1 text-muted;
+    }
+
+    table {
+      @apply mt-0 mb-2.5 border-collapse text-[13px];
+    }
+
+    th,
+    td {
+      @apply border border-border px-2 py-1 text-left;
+    }
+  }
+}
