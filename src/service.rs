@@ -7,6 +7,8 @@ use crate::domain::{
     UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
 };
 use crate::error::{AppError, AppResult};
+use tokio_util::sync::CancellationToken;
+
 use crate::ingest::{FeedFetcher, PollEvent, PollerHandle};
 use crate::metrics::MetricsRegistry;
 use crate::storage::Store;
@@ -18,6 +20,7 @@ pub struct AppService {
     dispatcher: Dispatcher,
     poller: PollerHandle,
     metrics: MetricsRegistry,
+    shutdown: CancellationToken,
     config: Arc<AppConfig>,
 }
 
@@ -27,17 +30,23 @@ impl AppService {
         fetcher: FeedFetcher,
         dispatcher: Dispatcher,
         poller: PollerHandle,
+        metrics: MetricsRegistry,
         config: Arc<AppConfig>,
     ) -> Self {
-        let metrics = poller.metrics().clone();
         Self {
             store,
             fetcher,
             dispatcher,
             poller,
             metrics,
+            shutdown: CancellationToken::new(),
             config,
         }
+    }
+
+    pub fn with_shutdown(mut self, shutdown: CancellationToken) -> Self {
+        self.shutdown = shutdown;
+        self
     }
 
     pub fn config(&self) -> &AppConfig {
@@ -50,6 +59,10 @@ impl AppService {
 
     pub fn subscribe_poll_events(&self) -> tokio::sync::broadcast::Receiver<PollEvent> {
         self.poller.subscribe()
+    }
+
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
     }
 
     pub fn backend_name(&self) -> &'static str {

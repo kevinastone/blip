@@ -26,13 +26,14 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
         .unwrap();
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
-    let poller = blip::ingest::spawn_background_workers(
+    let svc = AppService::new(
         store.clone(),
-        fetcher.clone(),
-        cfg.polling.clone(),
-        cfg.retention.clone(),
+        fetcher,
+        dispatcher,
+        blip::ingest::PollerHandle::new(),
+        blip::metrics::MetricsRegistry::new(),
+        Arc::new(cfg),
     );
-    let svc = AppService::new(store.clone(), fetcher, dispatcher, poller, Arc::new(cfg));
     let app = build_router(svc);
 
     // 1. Security headers present and permissive CORS header absent

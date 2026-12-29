@@ -26,17 +26,12 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
         .unwrap();
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
-    let poller = blip::ingest::spawn_background_workers(
-        store.clone(),
-        fetcher.clone(),
-        cfg.polling.clone(),
-        cfg.retention.clone(),
-    );
     let svc = AppService::new(
         store.clone(),
         fetcher,
         dispatcher,
-        poller,
+        blip::ingest::PollerHandle::new(),
+        blip::metrics::MetricsRegistry::new(),
         Arc::new(cfg.clone()),
     );
     let app = build_router(svc);
@@ -108,6 +103,7 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
         fetcher2,
         dispatcher2,
         poller2,
+        blip::metrics::MetricsRegistry::new(),
         Arc::new(disabled_cfg),
     );
     let app2 = build_router(svc2);

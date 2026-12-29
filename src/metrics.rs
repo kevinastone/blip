@@ -358,9 +358,7 @@ impl MetricsRegistry {
             .record(duration.as_secs_f64(), &attrs);
     }
 
-    /// Updates the cached database state observed by OpenTelemetry `ObservableGauge` callbacks
-    /// (used for both Prometheus scrapes and periodic OTLP exports).
-    pub fn update_db_snapshot(
+    fn update_db_snapshot(
         &self,
         backend_name: &'static str,
         watchlists: Vec<Watchlist>,

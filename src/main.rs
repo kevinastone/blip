@@ -1,12 +1,14 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
 use blip::build_router;
 use blip::config::{AppConfig, LogFormat};
 use blip::dispatch::Dispatcher;
-use blip::ingest::{FeedFetcher, spawn_background_workers_with_metrics};
+use blip::ingest::{FeedFetcher, Poller, RetentionWorker, WorkerSet};
 use blip::metrics::MetricsRegistry;
 use blip::service::AppService;
 use blip::storage::Store;
@@ -43,36 +45,69 @@ async fn main() -> anyhow::Result<()> {
 
     let metrics = MetricsRegistry::with_backend(store.backend_name())?;
     metrics.install_global();
-    if let Ok((watchlists, counts)) =
-        tokio::try_join!(store.list_watchlists(), store.entry_counts())
-    {
-        metrics.update_db_snapshot(store.backend_name(), watchlists, counts);
-    }
 
     let fetcher = FeedFetcher::new(&config.http)?;
     let dispatcher = Dispatcher::new(&config.http, config.targets.clone())?;
-    let poller = spawn_background_workers_with_metrics(
+
+    let shutdown = spawn_shutdown_signal();
+    let workers = WorkerSet::new(shutdown.clone());
+    let poller = Poller::new(
         store.clone(),
         fetcher.clone(),
         config.polling.clone(),
-        config.retention.clone(),
         metrics.clone(),
-    );
+    )
+    .spawn(&workers);
+    RetentionWorker::new(store.clone(), config.retention.clone(), metrics.clone()).spawn(&workers);
+
     // Trigger an immediate initial check for any due watchlists on startup
     poller.trigger_now();
 
+    let drain_timeout =
+        Duration::from_secs(config.http.timeout_secs.into_inner().saturating_add(5));
     let bind_addr = config.server.bind_addr;
-    let service = AppService::new(store, fetcher, dispatcher, poller, Arc::new(config));
+    let service = AppService::new(
+        store.clone(),
+        fetcher,
+        dispatcher,
+        poller,
+        metrics.clone(),
+        Arc::new(config),
+    )
+    .with_shutdown(shutdown.clone());
     let app = build_router(service);
 
     let listener = TcpListener::bind(bind_addr).await?;
     tracing::info!(%bind_addr, "blip HTTP server listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let server = async {
+        tokio::select! {
+            res = axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown.clone().cancelled_owned()) => res,
+            () = async {
+                shutdown.cancelled().await;
+                tokio::time::sleep(drain_timeout).await;
+            } => {
+                tracing::warn!(
+                    timeout_secs = drain_timeout.as_secs(),
+                    "HTTP server exceeded drain timeout; forcing close"
+                );
+                Ok(())
+            }
+        }
+    };
+    let workers_drain = async {
+        workers.wait(drain_timeout).await;
+        Ok::<(), std::io::Error>(())
+    };
 
-    metrics.shutdown();
+    // Phase 1: concurrently drain HTTP/SSE requests and tracked background workers.
+    let serve_res = tokio::try_join!(server, workers_drain);
+    shutdown.cancel();
+
+    // Phase 2: concurrently close independent database and telemetry sinks.
+    tokio::join!(store.close(), async { metrics.shutdown() });
+    serve_res?;
     Ok(())
 }
 
@@ -96,26 +131,32 @@ fn init_tracing(format: LogFormat) {
     }
 }
 
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
+fn spawn_shutdown_signal() -> CancellationToken {
+    let token = CancellationToken::new();
+    let signal_token = token.clone();
+    tokio::spawn(async move {
+        let ctrl_c = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
 
-    #[cfg(unix)]
-    let terminate = async {
-        if let Ok(mut sig) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            sig.recv().await;
+        #[cfg(unix)]
+        let terminate = async {
+            if let Ok(mut sig) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            {
+                sig.recv().await;
+            }
+        };
+
+        #[cfg(not(unix))]
+        let terminate = std::future::pending::<()>();
+
+        tokio::select! {
+            () = ctrl_c => {}
+            () = terminate => {}
         }
-    };
-
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = ctrl_c => {}
-        _ = terminate => {}
-    }
-    tracing::info!("received shutdown signal, draining requests");
+        tracing::info!("received shutdown signal, draining HTTP requests and background workers");
+        signal_token.cancel();
+    });
+    token
 }

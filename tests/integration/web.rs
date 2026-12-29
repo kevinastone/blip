@@ -45,7 +45,14 @@ async fn watchlist_patch_clear_fields_and_declarative_conflict_guard() {
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
     let poller = blip::ingest::PollerHandle::new();
-    let svc = AppService::new(store, fetcher, dispatcher, poller, Arc::new(cfg));
+    let svc = AppService::new(
+        store,
+        fetcher,
+        dispatcher,
+        poller,
+        blip::metrics::MetricsRegistry::new(),
+        Arc::new(cfg),
+    );
     let app = build_router(svc);
 
     let create_resp = app
@@ -134,7 +141,14 @@ async fn embedded_vite_spa_assets_fallback_and_strict_csp() {
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
     let poller = blip::ingest::PollerHandle::new();
-    let svc = AppService::new(store, fetcher, dispatcher, poller, Arc::new(cfg));
+    let svc = AppService::new(
+        store,
+        fetcher,
+        dispatcher,
+        poller,
+        blip::metrics::MetricsRegistry::new(),
+        Arc::new(cfg),
+    );
     let app = build_router(svc);
 
     // 1. Unknown /api, /assets, and /static paths always return 404 (never index.html) with CSP headers
@@ -258,8 +272,17 @@ async fn sse_events_stream_delivers_polled_notifications() {
         .unwrap();
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
+    let shutdown = tokio_util::sync::CancellationToken::new();
     let poller = blip::ingest::PollerHandle::new();
-    let svc = AppService::new(store, fetcher, dispatcher, poller.clone(), Arc::new(cfg));
+    let svc = AppService::new(
+        store,
+        fetcher,
+        dispatcher,
+        poller.clone(),
+        blip::metrics::MetricsRegistry::new(),
+        Arc::new(cfg),
+    )
+    .with_shutdown(shutdown.clone());
     let app = build_router(svc);
 
     let resp = app
@@ -313,4 +336,14 @@ async fn sse_events_stream_delivers_polled_notifications() {
     let chunk = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
     assert!(chunk.contains("event: polled"), "got: {chunk}");
     assert!(chunk.contains(r#"data: {"polled":2}"#), "got: {chunk}");
+
+    // Cancelling the shared token closes open SSE streams immediately so HTTP server drain completes.
+    shutdown.cancel();
+    let eof = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .expect("timed out waiting for SSE stream EOF on shutdown");
+    assert!(
+        eof.is_none(),
+        "expected SSE stream to close cleanly on shutdown"
+    );
 }

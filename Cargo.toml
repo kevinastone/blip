@@ -58,6 +58,7 @@ serde_yaml_ng = "0.10"
 thiserror.workspace = true
 tokio = { version = "1.55", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["trace", "compression-full"] }
 tracing = "0.1"

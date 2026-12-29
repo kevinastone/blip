@@ -107,6 +107,12 @@ impl Store {
         Ok(())
     }
 
+    pub async fn close(&self) {
+        if let Err(err) = self.db.close_by_ref().await {
+            tracing::warn!(error = %err, "failed to cleanly close database connection pool");
+        }
+    }
+
     /// Reconciles declarative watchlists from config into the database.
     pub async fn reconcile_watchlists(
         &self,
