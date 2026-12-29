@@ -23,6 +23,7 @@ pub struct Model {
     pub summary: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
     pub discovered_at: DateTime<Utc>,
+    pub sort_at: DateTime<Utc>,
     pub is_read: bool,
     pub is_starred: bool,
 }

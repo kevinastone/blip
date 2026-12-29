@@ -197,7 +197,14 @@ async fn entries_page(
 
     let page = svc.list_entries(&filter).await?;
     let watchlists = svc.list_watchlists().await?;
-    let tags = svc.list_tags().await?;
+    let tags: Vec<String> = watchlists
+        .iter()
+        .filter_map(|wl| wl.tag.as_deref())
+        .filter(|t| !t.is_empty())
+        .map(ToOwned::to_owned)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let targets = svc.list_targets();
 
     let max_visible_id = page.entries.iter().map(|e| e.id).max().unwrap_or(0);

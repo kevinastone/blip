@@ -300,6 +300,10 @@ impl SanitizedHtml {
         Some(Self(normalized))
     }
 
+    pub(crate) fn from_stored(sanitized: String) -> Option<Self> {
+        (!sanitized.is_empty()).then_some(Self(sanitized))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

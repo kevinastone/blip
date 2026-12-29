@@ -26,7 +26,7 @@ data:
       {{- end }}
     retention:
       enabled: {{ .Values.config.retention.enabled }}
-      prune_read_after_days: {{ .Values.config.retention.pruneReadAfterDays }}
+      max_entries_per_watchlist: {{ .Values.config.retention.maxEntriesPerWatchlist | default 1000 }}
       sweep_interval_secs: {{ .Values.config.retention.sweepIntervalSecs }}
     reconcile:
       mode: {{ .Values.config.reconcile.mode | quote }}

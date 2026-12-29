@@ -305,14 +305,19 @@ async fn run_retention_loop(store: Store, cfg: RetentionConfig, metrics: Metrics
 
     loop {
         ticker.tick().await;
-        let cutoff = Utc::now() - TimeDelta::days(cfg.prune_read_after_days);
-        match store.prune_old_entries(cutoff).await {
-            Ok(pruned) if pruned > 0 => {
-                metrics.record_retention_pruned(pruned);
+        match store
+            .prune_excess_entries(cfg.max_entries_per_watchlist)
+            .await
+        {
+            Ok(report) if report.entries_pruned > 0 || report.tombstones_pruned > 0 => {
+                if report.entries_pruned > 0 {
+                    metrics.record_retention_pruned(report.entries_pruned);
+                }
                 tracing::info!(
-                    pruned,
-                    older_than_days = cfg.prune_read_after_days,
-                    "pruned aged read entries"
+                    entries_pruned = report.entries_pruned,
+                    tombstones_pruned = report.tombstones_pruned,
+                    max_entries_per_watchlist = cfg.max_entries_per_watchlist,
+                    "pruned excess watchlist entries and tombstones"
                 );
             }
             Ok(_) => {}
