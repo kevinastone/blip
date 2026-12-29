@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Kernel Releases</title>
+  <link href="https://www.kernel.org/"/>
+  <entry>
+    <title>6.19.2: stable</title>
+    <link href="https://www.kernel.org/pub/linux/kernel/v6.x/linux-6.19.2.tar.xz"/>
+    <id>urn:kernel:6.19.2</id>
+    <updated>2026-12-28T10:00:00Z</updated>
+    <summary>Linux kernel 6.19.2 stable release</summary>
+  </entry>
+</feed>
