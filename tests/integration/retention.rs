@@ -1,6 +1,6 @@
 use chrono::{TimeDelta, Utc};
 
-use blip::config::{DatabaseConfig, ReconcileMode};
+use blip::config::{DatabaseConfig, MaxConnections, ReconcileMode};
 use blip::domain::{
     BulkMarkReadInput, CacheValidators, EntryContent, EntryFilter, EntryScope, EntryStatusFilter,
     HttpUrl, Pagination, ParsedFeed, PayloadKind, PollInterval, PollOutcome, PollRecord,
@@ -16,7 +16,7 @@ async fn window_retention_preserves_slow_feeds_and_bounds_fast_feeds_and_tombsto
 pub async fn run_window_retention_for_database(db_url: &str) {
     let db_cfg = DatabaseConfig {
         url: db_url.to_string(),
-        max_connections: 2,
+        max_connections: MaxConnections::try_new(2).unwrap(),
         min_connections: 1,
     };
     let store = Store::connect_and_migrate(&db_cfg, PollInterval::default())

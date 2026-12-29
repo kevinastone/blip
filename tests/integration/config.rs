@@ -1,4 +1,4 @@
-use blip::config::{AppConfig, DatabaseConfig, ReconcileMode};
+use blip::config::{AppConfig, DatabaseConfig, MaxConnections, ReconcileMode};
 use blip::domain::{PollInterval, SecretFeedUrl, WatchlistSpec};
 use blip::storage::Store;
 
@@ -6,7 +6,7 @@ use blip::storage::Store;
 async fn declarative_reconcile_inheritance_and_strict_pruning() {
     let db_cfg = DatabaseConfig {
         url: "sqlite::memory:".to_string(),
-        max_connections: 1,
+        max_connections: MaxConnections::try_new(1).unwrap(),
         min_connections: 1,
     };
 
@@ -182,7 +182,7 @@ timeout_secs = 42
     let merged = merged_res.expect("load merged multi-source config");
     assert_eq!(merged.polling.default_interval_secs.as_secs(), 1200); // from 10-settings.yaml
     assert_eq!(merged.polling.concurrency.into_inner(), 8); // overridden by BLIP__POLLING__CONCURRENCY
-    assert_eq!(merged.database.max_connections, 24); // set by BLIP__DATABASE__MAX_CONNECTIONS
+    assert_eq!(merged.database.max_connections.into_inner(), 24); // set by BLIP__DATABASE__MAX_CONNECTIONS
     assert_eq!(merged.ui.default_sort.as_str(), "oldest"); // set by BLIP__UI__DEFAULT_SORT
     assert_eq!(merged.http.timeout_secs.into_inner(), 42); // from override.toml
 

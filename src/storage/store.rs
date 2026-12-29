@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::prelude::Expr;
@@ -70,25 +69,12 @@ impl Store {
         db_cfg: &DatabaseConfig,
         default_poll_interval: PollInterval,
     ) -> anyhow::Result<Self> {
-        let mut opt = ConnectOptions::new(&db_cfg.url);
-        let is_memory = db_cfg.url.contains(":memory:");
-        if is_memory {
-            opt.max_connections(1)
-                .min_connections(1)
-                .idle_timeout(Duration::from_secs(3600))
-                .max_lifetime(Duration::from_secs(3600));
-        } else {
-            let max_conns = std::cmp::max(db_cfg.max_connections, 1);
-            let min_conns = std::cmp::min(db_cfg.min_connections, max_conns);
-            opt.max_connections(max_conns).min_connections(min_conns);
-        }
-        opt.sqlx_logging(false);
-
+        let opt = ConnectOptions::try_from(db_cfg)?;
         let db = Database::connect(opt).await?;
 
         if db.get_database_backend() == DbBackend::Sqlite {
             db.execute_unprepared("PRAGMA foreign_keys = ON;").await?;
-            if !is_memory {
+            if !db_cfg.is_memory() {
                 let _ = db.execute_unprepared("PRAGMA journal_mode = WAL;").await;
                 let _ = db.execute_unprepared("PRAGMA busy_timeout = 5000;").await;
             }
