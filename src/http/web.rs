@@ -14,9 +14,9 @@ use crate::domain::{
 use crate::error::{AppError, AppResult};
 use crate::service::AppService;
 
-const APP_CSS: &str = include_str!("../static/app.css");
-const APP_JS: &str = include_str!("../static/app.js");
-const FAVICON_SVG: &str = include_str!("../static/favicon.svg");
+const APP_CSS: &str = include_str!("../../static/app.css");
+const APP_JS: &str = include_str!("../../static/app.js");
+const FAVICON_SVG: &str = include_str!("../../static/favicon.svg");
 
 pub fn router() -> Router<AppService> {
     Router::new()
@@ -175,13 +175,11 @@ impl EntryView {
 
         let download_url = e
             .download_url
-            .as_deref()
-            .and_then(crate::domain::sanitize_download_url)
+            .map(crate::domain::PayloadUrl::into_inner)
             .unwrap_or_default();
         let details_url = e
             .entry_url
-            .as_deref()
-            .and_then(crate::domain::sanitize_http_url)
+            .map(crate::domain::HttpUrl::into_inner)
             .unwrap_or_default();
         let published_rfc3339 = e.published_at.map(|dt| dt.to_rfc3339()).unwrap_or_default();
         let published_human_utc = e
@@ -211,8 +209,7 @@ impl EntryView {
             infohash: e.infohash.unwrap_or_default(),
             summary: e
                 .summary
-                .as_deref()
-                .map(crate::feeds::sanitize_summary_html)
+                .map(crate::domain::SanitizedHtml::into_inner)
                 .unwrap_or_default(),
             published_rfc3339,
             published_human_utc,
@@ -272,7 +269,7 @@ impl From<Watchlist> for WatchlistView {
         let interval_label = w.interval_human();
         let poll_interval_value = w
             .poll_interval_secs
-            .map(|s| s.to_string())
+            .map(|p| p.as_secs().to_string())
             .unwrap_or_default();
         let last_polled_label = w.last_polled_relative();
         let has_polled = w.last_polled_at.is_some();

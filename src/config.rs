@@ -688,10 +688,13 @@ where
 
 /// Expands `${VAR}` and `${VAR:-default}` placeholders from process environment variables.
 pub fn expand_env_vars(input: &str) -> anyhow::Result<String> {
+    static PLACEHOLDER_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     if !input.contains("${") {
         return Ok(input.to_string());
     }
-    let re = Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}").expect("valid regex");
+    let re = PLACEHOLDER_RE.get_or_init(|| {
+        Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}").expect("valid regex")
+    });
     let mut result = String::with_capacity(input.len());
     let mut last_end = 0;
 

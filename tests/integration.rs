@@ -14,11 +14,12 @@ use blip::config::{
     AppConfig, DatabaseConfig, DeclarativeTarget, DeclarativeWatchlist, ReconcileMode, TargetKind,
 };
 use blip::dispatch::Dispatcher;
-use blip::domain::{EntryFilter, EntryStatusFilter, PayloadKind};
-use blip::feeds::{FeedFetcher, parse_feed_bytes};
-use blip::poller::{PollerHandle, poll_due_batch};
+use blip::domain::{
+    EntryFilter, EntryStatusFilter, HttpUrl, PayloadKind, PayloadUrl, SanitizedHtml, SecretFeedUrl,
+};
+use blip::ingest::{FeedFetcher, PollerHandle, parse_feed_bytes, poll_due_batch};
 use blip::service::AppService;
-use blip::store::Store;
+use blip::storage::Store;
 
 const SAMPLE_TORZNAB_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
@@ -181,10 +182,10 @@ async fn declarative_reconcile_inheritance_and_strict_pruning() {
     let list = store.list_watchlists().await.expect("list");
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].poll_interval_secs, None);
-    assert_eq!(list[0].effective_poll_interval_secs, 1800);
+    assert_eq!(list[0].effective_poll_interval_secs.as_secs(), 1800);
     assert!(list[0].managed_by_config);
-    assert_eq!(list[1].poll_interval_secs, Some(600));
-    assert_eq!(list[1].effective_poll_interval_secs, 600);
+    assert_eq!(list[1].poll_interval_secs.map(|p| p.as_secs()), Some(600));
+    assert_eq!(list[1].effective_poll_interval_secs.as_secs(), 600);
 
     // Strict mode prunes watchlists removed from declarative config
     let strict_rep = store
@@ -951,7 +952,7 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
         .unwrap();
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
-    let poller = blip::poller::spawn_background_workers(
+    let poller = blip::ingest::spawn_background_workers(
         store.clone(),
         fetcher.clone(),
         cfg.polling.clone(),
@@ -1104,7 +1105,7 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
         .unwrap();
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
-    let poller = blip::poller::spawn_background_workers(
+    let poller = blip::ingest::spawn_background_workers(
         store.clone(),
         fetcher.clone(),
         cfg.polling.clone(),
@@ -1178,7 +1179,7 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
     disabled_cfg.metrics.enabled = false;
     let fetcher2 = FeedFetcher::new(&disabled_cfg.http).unwrap();
     let dispatcher2 = Dispatcher::new(&disabled_cfg.http, Vec::new()).unwrap();
-    let poller2 = blip::poller::PollerHandle::new();
+    let poller2 = blip::ingest::PollerHandle::new();
     let svc2 = AppService::new(
         store,
         fetcher2,
@@ -1215,7 +1216,7 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
         .unwrap();
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
-    let poller = blip::poller::PollerHandle::new();
+    let poller = blip::ingest::PollerHandle::new();
     let svc = AppService::new(store, fetcher, dispatcher, poller, Arc::new(cfg));
     let app = build_router(svc);
 
@@ -1334,9 +1335,9 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         .unwrap();
 
     let wl = store
-        .create_watchlist(blip::store::NewWatchlistRow {
+        .create_watchlist(blip::storage::NewWatchlistRow {
             title: "Knaben".to_string(),
-            feed_url: "https://rss.knaben.org/test".to_string(),
+            feed_url: SecretFeedUrl::parse("https://rss.knaben.org/test").unwrap(),
             site_url: None,
             tag: None,
             poll_interval_secs: None,
@@ -1351,8 +1352,8 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         guid: "knaben-1".to_string(),
         title: "Ubuntu 24.04".to_string(),
         entry_url: None,
-        download_url: Some(
-            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".to_string(),
+        download_url: PayloadUrl::parse(
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
         ),
         payload_kind: PayloadKind::Magnet,
         size_bytes: None,
@@ -1360,7 +1361,7 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         peers: Some(2),
         category: None,
         infohash: None,
-        summary: Some("Source: https://rss.knaben.org//3000000".to_string()),
+        summary: SanitizedHtml::from_raw("Source: https://rss.knaben.org//3000000"),
         published_at: Some(now),
     };
 
@@ -1405,7 +1406,7 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
 
     // Re-poll same GUID now with entry_url populated
     let mut updated_item = initial;
-    updated_item.entry_url = Some("https://rss.knaben.org//3000000".to_string());
+    updated_item.entry_url = HttpUrl::parse("https://rss.knaben.org//3000000");
     let inserted_again = store
         .record_poll_outcome(
             wl.id,
@@ -1425,7 +1426,7 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
 
     let refreshed = store.get_entry(entry_id).await.unwrap().unwrap();
     assert_eq!(
-        refreshed.entry_url.as_deref(),
+        refreshed.entry_url.as_ref().map(HttpUrl::as_str),
         Some("https://rss.knaben.org//3000000")
     );
     assert!(refreshed.is_read);
@@ -1440,7 +1441,8 @@ fn sanitized_html_summary_preserves_safe_links_and_strips_xss() {
         <script>alert('xss')</script>
         <iframe src="https://evil.example"></iframe>"#;
 
-    let cleaned = blip::feeds::sanitize_summary_html(raw);
+    let cleaned = SanitizedHtml::from_raw(raw).unwrap();
+    let cleaned = cleaned.as_str();
     assert!(cleaned.contains("<b>details</b>"));
     assert!(cleaned.contains(r#"href="https://rss.knaben.org//3000000""#));
     assert!(cleaned.contains(r#"rel="noopener noreferrer""#));

@@ -5,21 +5,22 @@ use chrono::{DateTime, Utc};
 use sea_orm::prelude::Expr;
 use sea_orm::sea_query::{Func, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, JoinType, Order, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectOptions, ConnectionTrait, Database,
+    DatabaseConnection, DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, Order,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 
+use super::entities::{entries, seen_guids, watchlists};
+use super::migrator::Migrator;
 use crate::config::{DatabaseConfig, DeclarativeWatchlist, ReconcileMode};
 use crate::domain::{
     BulkMarkReadInput, Entry, EntryCounts, EntryFilter, EntryListPage, EntrySortOrder,
-    EntryStatusFilter, PayloadKind, PollOutcome, ReconcileReport, UpdateEntryInput,
-    UpdateWatchlistInput, Watchlist,
+    EntryStatusFilter, HttpUrl, PayloadKind, PayloadUrl, PollInterval, PollOutcome,
+    ReconcileReport, SanitizedHtml, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput,
+    Watchlist,
 };
-use crate::entities::{entries, seen_guids, watchlists};
 use crate::error::{AppError, AppResult};
-use crate::migrator::Migrator;
 
 #[derive(Clone)]
 pub struct Store {
@@ -30,10 +31,10 @@ pub struct Store {
 #[derive(Debug, Clone)]
 pub struct NewWatchlistRow {
     pub title: String,
-    pub feed_url: String,
-    pub site_url: Option<String>,
+    pub feed_url: SecretFeedUrl,
+    pub site_url: Option<HttpUrl>,
     pub tag: Option<String>,
-    pub poll_interval_secs: Option<i32>,
+    pub poll_interval_secs: Option<PollInterval>,
     pub enabled: bool,
     pub managed_by_config: bool,
 }
@@ -259,7 +260,7 @@ impl Store {
     }
 
     pub async fn create_watchlist(&self, row: NewWatchlistRow) -> AppResult<Watchlist> {
-        let feed_url = normalize_url_str(&row.feed_url);
+        let feed_url = row.feed_url.expose_secret().to_string();
         let existing = watchlists::Entity::find()
             .filter(watchlists::Column::FeedUrl.eq(&feed_url))
             .one(&self.db)
@@ -267,7 +268,7 @@ impl Store {
         if existing.is_some() {
             return Err(AppError::Conflict(format!(
                 "watchlist with feed URL '{}' already exists",
-                crate::domain::mask_sensitive_url(&feed_url)
+                row.feed_url.masked()
             )));
         }
 
@@ -275,9 +276,9 @@ impl Store {
         let active = watchlists::ActiveModel {
             title: Set(row.title),
             feed_url: Set(feed_url),
-            site_url: Set(clean_opt_str(row.site_url.as_deref())),
+            site_url: Set(row.site_url.map(HttpUrl::into_inner)),
             tag: Set(clean_opt_str(row.tag.as_deref())),
-            poll_interval_secs: Set(row.poll_interval_secs),
+            poll_interval_secs: Set(row.poll_interval_secs.map(PollInterval::as_secs)),
             enabled: Set(row.enabled),
             managed_by_config: Set(row.managed_by_config),
             etag: Set(None),
@@ -315,7 +316,8 @@ impl Store {
         }
 
         if let Some(feed_url) = input.feed_url {
-            let normalized = normalize_url_str(&feed_url);
+            let parsed = SecretFeedUrl::parse(&feed_url).map_err(AppError::Validation)?;
+            let normalized = parsed.expose_secret().to_string();
             if normalized != model.feed_url {
                 let conflict = watchlists::Entity::find()
                     .filter(watchlists::Column::FeedUrl.eq(&normalized))
@@ -335,7 +337,19 @@ impl Store {
         }
 
         if let Some(site_url) = input.site_url {
-            active.site_url = Set(clean_opt_str(site_url.as_deref()));
+            let validated = match site_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw) => Some(
+                    HttpUrl::parse(raw)
+                        .ok_or_else(|| {
+                            AppError::Validation(
+                                "site_url must start with http:// or https://".to_string(),
+                            )
+                        })?
+                        .into_inner(),
+                ),
+                None => None,
+            };
+            active.site_url = Set(validated);
         }
 
         if let Some(tag) = input.tag {
@@ -343,14 +357,15 @@ impl Store {
         }
 
         if let Some(interval_opt) = input.poll_interval_secs {
-            if let Some(secs) = interval_opt
-                && secs < 30
-            {
-                return Err(AppError::Validation(
-                    "poll_interval_secs must be >= 30 (or null to inherit default)".to_string(),
-                ));
-            }
-            active.poll_interval_secs = Set(interval_opt);
+            let validated = match interval_opt {
+                Some(secs) => Some(
+                    PollInterval::try_new(secs)
+                        .map_err(AppError::Validation)?
+                        .as_secs(),
+                ),
+                None => None,
+            };
+            active.poll_interval_secs = Set(validated);
         }
 
         if let Some(enabled) = input.enabled {
@@ -462,9 +477,9 @@ impl Store {
                     }
                 }
                 if wl.site_url.is_none()
-                    && let Some(site) = clean_opt_str(site_url.as_deref())
+                    && let Some(site) = site_url
                 {
-                    active.site_url = Set(Some(site));
+                    active.site_url = Set(Some(site.into_inner()));
                 }
                 active.etag = Set(etag);
                 active.last_modified = Set(last_modified);
@@ -505,15 +520,15 @@ impl Store {
                                 watchlist_id: Set(watchlist_id),
                                 guid: Set(item.guid),
                                 title: Set(item.title),
-                                entry_url: Set(item.entry_url),
-                                download_url: Set(item.download_url),
+                                entry_url: Set(item.entry_url.map(HttpUrl::into_inner)),
+                                download_url: Set(item.download_url.map(PayloadUrl::into_inner)),
                                 payload_kind: Set(item.payload_kind.as_str().to_string()),
                                 size_bytes: Set(item.size_bytes),
                                 seeders: Set(item.seeders),
                                 peers: Set(item.peers),
                                 category: Set(item.category),
                                 infohash: Set(item.infohash),
-                                summary: Set(item.summary),
+                                summary: Set(item.summary.map(SanitizedHtml::into_inner)),
                                 published_at: Set(item.published_at),
                                 discovered_at: Set(polled_at),
                                 is_read: Set(false),
@@ -553,7 +568,7 @@ impl Store {
                                     .filter(entries::Column::EntryUrl.is_null())
                                     .col_expr(
                                         entries::Column::EntryUrl,
-                                        Expr::value(Some(entry_url.clone())),
+                                        Expr::value(Some(entry_url.as_str().to_string())),
                                     )
                                     .exec(&txn)
                                     .await?;
@@ -565,7 +580,7 @@ impl Store {
                                     .filter(entries::Column::Guid.eq(&item.guid))
                                     .col_expr(
                                         entries::Column::Summary,
-                                        Expr::value(Some(summary.clone())),
+                                        Expr::value(Some(summary.as_str().to_string())),
                                     )
                                     .exec(&txn)
                                     .await?;
@@ -583,14 +598,13 @@ impl Store {
     pub async fn list_entries(&self, filter: &EntryFilter) -> AppResult<EntryListPage> {
         let limit = filter.limit.clamp(1, 500);
         let offset = filter.offset;
+        let cond = entry_filter_condition(filter);
 
-        let base_query = self.apply_entry_filters(
-            entries::Entity::find().find_also_related(watchlists::Entity),
-            filter,
-        );
+        let base_query = entries::Entity::find()
+            .find_also_related(watchlists::Entity)
+            .filter(cond.clone());
 
-        let count_query = self.apply_entry_filters_single(entries::Entity::find(), filter);
-        let total_matching = count_query.count(&self.db).await?;
+        let total_matching = entries::Entity::find().filter(cond).count(&self.db).await?;
 
         let ordered_query = match filter.sort {
             EntrySortOrder::Newest => base_query
@@ -665,48 +679,29 @@ impl Store {
     }
 
     pub async fn bulk_mark_read(&self, input: &BulkMarkReadInput) -> AppResult<u64> {
-        let mut upd = entries::Entity::update_many()
-            .col_expr(entries::Column::IsRead, Expr::value(true))
-            .filter(entries::Column::IsRead.eq(false));
+        let mut cond = Condition::all().add(entries::Column::IsRead.eq(false));
 
         if let Some(ref ids) = input.entry_ids {
             if ids.is_empty() {
                 return Ok(0);
             }
-            upd = upd.filter(entries::Column::Id.is_in(ids.clone()));
+            cond = cond.add(entries::Column::Id.is_in(ids.clone()));
         }
-        if let Some(wl_id) = input.watchlist_id {
-            upd = upd.filter(entries::Column::WatchlistId.eq(wl_id));
-        }
-        if let Some(ref tag) = input.tag {
-            let trimmed = tag.trim();
-            if !trimmed.is_empty() {
-                let subq = Query::select()
-                    .column(watchlists::Column::Id)
-                    .from(watchlists::Entity)
-                    .and_where(ExprTrait::eq(Expr::col(watchlists::Column::Tag), trimmed))
-                    .to_owned();
-                upd = upd.filter(entries::Column::WatchlistId.in_subquery(subq));
-            }
-        }
-        if let Some(ref q) = input.query {
-            let trimmed = q.trim();
-            if !trimmed.is_empty() {
-                let pattern = format!("%{}%", trimmed.to_lowercase());
-                upd = upd.filter(
-                    Expr::expr(Func::lower(Expr::col((
-                        entries::Entity,
-                        entries::Column::Title,
-                    ))))
-                    .like(pattern),
-                );
-            }
-        }
+        cond = add_common_entry_predicates(
+            cond,
+            input.watchlist_id,
+            input.tag.as_deref(),
+            input.query.as_deref(),
+        );
         if let Some(before_id) = input.before_id {
-            upd = upd.filter(entries::Column::Id.lte(before_id));
+            cond = cond.add(entries::Column::Id.lte(before_id));
         }
 
-        let res = upd.exec(&self.db).await?;
+        let res = entries::Entity::update_many()
+            .col_expr(entries::Column::IsRead, Expr::value(true))
+            .filter(cond)
+            .exec(&self.db)
+            .await?;
         Ok(res.rows_affected)
     }
 
@@ -759,109 +754,23 @@ impl Store {
             .collect())
     }
 
-    fn apply_entry_filters(
-        &self,
-        mut q: sea_orm::SelectTwo<entries::Entity, watchlists::Entity>,
-        filter: &EntryFilter,
-    ) -> sea_orm::SelectTwo<entries::Entity, watchlists::Entity> {
-        match filter.status {
-            EntryStatusFilter::Unread => {
-                q = q.filter(entries::Column::IsRead.eq(false));
-            }
-            EntryStatusFilter::Read => {
-                q = q.filter(entries::Column::IsRead.eq(true));
-            }
-            EntryStatusFilter::All => {}
-        }
-        if filter.starred_only {
-            q = q.filter(entries::Column::IsStarred.eq(true));
-        }
-        if let Some(wl_id) = filter.watchlist_id {
-            q = q.filter(entries::Column::WatchlistId.eq(wl_id));
-        }
-        if let Some(ref tag) = filter.tag {
-            let trimmed = tag.trim();
-            if !trimmed.is_empty() {
-                q = q.filter(watchlists::Column::Tag.eq(trimmed));
-            }
-        }
-        if let Some(ref query) = filter.query {
-            let trimmed = query.trim();
-            if !trimmed.is_empty() {
-                let pattern = format!("%{}%", trimmed.to_lowercase());
-                q = q.filter(
-                    Expr::expr(Func::lower(Expr::col((
-                        entries::Entity,
-                        entries::Column::Title,
-                    ))))
-                    .like(pattern),
-                );
-            }
-        }
-        q
-    }
-
-    fn apply_entry_filters_single(
-        &self,
-        mut q: sea_orm::Select<entries::Entity>,
-        filter: &EntryFilter,
-    ) -> sea_orm::Select<entries::Entity> {
-        match filter.status {
-            EntryStatusFilter::Unread => {
-                q = q.filter(entries::Column::IsRead.eq(false));
-            }
-            EntryStatusFilter::Read => {
-                q = q.filter(entries::Column::IsRead.eq(true));
-            }
-            EntryStatusFilter::All => {}
-        }
-        if filter.starred_only {
-            q = q.filter(entries::Column::IsStarred.eq(true));
-        }
-        if let Some(wl_id) = filter.watchlist_id {
-            q = q.filter(entries::Column::WatchlistId.eq(wl_id));
-        }
-        if let Some(ref tag) = filter.tag {
-            let trimmed = tag.trim();
-            if !trimmed.is_empty() {
-                q = q
-                    .join(JoinType::InnerJoin, entries::Relation::Watchlists.def())
-                    .filter(watchlists::Column::Tag.eq(trimmed));
-            }
-        }
-        if let Some(ref query) = filter.query {
-            let trimmed = query.trim();
-            if !trimmed.is_empty() {
-                let pattern = format!("%{}%", trimmed.to_lowercase());
-                q = q.filter(
-                    Expr::expr(Func::lower(Expr::col((
-                        entries::Entity,
-                        entries::Column::Title,
-                    ))))
-                    .like(pattern),
-                );
-            }
-        }
-        q
-    }
-
     fn map_watchlist(
         &self,
         m: watchlists::Model,
         unread_count: i64,
         total_count: i64,
     ) -> Watchlist {
-        let effective_poll_interval_secs = m
-            .poll_interval_secs
-            .unwrap_or(self.default_poll_interval_secs);
+        let poll_interval_secs = m.poll_interval_secs.map(PollInterval::from_secs_clamped);
+        let effective_poll_interval_secs = poll_interval_secs
+            .unwrap_or_else(|| PollInterval::from_secs_clamped(self.default_poll_interval_secs));
 
         Watchlist {
             id: m.id,
             title: m.title,
-            feed_url: m.feed_url,
-            site_url: m.site_url,
+            feed_url: SecretFeedUrl::from_stored(m.feed_url),
+            site_url: m.site_url.as_deref().and_then(HttpUrl::parse),
             tag: m.tag,
-            poll_interval_secs: m.poll_interval_secs,
+            poll_interval_secs,
             effective_poll_interval_secs,
             enabled: m.enabled,
             managed_by_config: m.managed_by_config,
@@ -878,6 +787,58 @@ impl Store {
     }
 }
 
+fn entry_filter_condition(filter: &EntryFilter) -> Condition {
+    let mut cond = Condition::all();
+    match filter.status {
+        EntryStatusFilter::Unread => {
+            cond = cond.add(entries::Column::IsRead.eq(false));
+        }
+        EntryStatusFilter::Read => {
+            cond = cond.add(entries::Column::IsRead.eq(true));
+        }
+        EntryStatusFilter::All => {}
+    }
+    if filter.starred_only {
+        cond = cond.add(entries::Column::IsStarred.eq(true));
+    }
+    add_common_entry_predicates(
+        cond,
+        filter.watchlist_id,
+        filter.tag.as_deref(),
+        filter.query.as_deref(),
+    )
+}
+
+fn add_common_entry_predicates(
+    mut cond: Condition,
+    watchlist_id: Option<i64>,
+    tag: Option<&str>,
+    query: Option<&str>,
+) -> Condition {
+    if let Some(wl_id) = watchlist_id {
+        cond = cond.add(entries::Column::WatchlistId.eq(wl_id));
+    }
+    if let Some(trimmed) = tag.map(str::trim).filter(|s| !s.is_empty()) {
+        let subq = Query::select()
+            .column(watchlists::Column::Id)
+            .from(watchlists::Entity)
+            .and_where(ExprTrait::eq(Expr::col(watchlists::Column::Tag), trimmed))
+            .to_owned();
+        cond = cond.add(entries::Column::WatchlistId.in_subquery(subq));
+    }
+    if let Some(trimmed) = query.map(str::trim).filter(|s| !s.is_empty()) {
+        let pattern = format!("%{}%", trimmed.to_lowercase());
+        cond = cond.add(
+            Expr::expr(Func::lower(Expr::col((
+                entries::Entity,
+                entries::Column::Title,
+            ))))
+            .like(pattern),
+        );
+    }
+    cond
+}
+
 fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
     Entry {
         id: e.id,
@@ -886,15 +847,15 @@ fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
         watchlist_tag: wl.tag.clone(),
         guid: e.guid,
         title: e.title,
-        entry_url: e.entry_url,
-        download_url: e.download_url,
+        entry_url: e.entry_url.as_deref().and_then(HttpUrl::parse),
+        download_url: e.download_url.as_deref().and_then(PayloadUrl::parse),
         payload_kind: PayloadKind::from_db(&e.payload_kind),
         size_bytes: e.size_bytes,
         seeders: e.seeders,
         peers: e.peers,
         category: e.category,
         infohash: e.infohash,
-        summary: e.summary,
+        summary: e.summary.as_deref().and_then(SanitizedHtml::from_raw),
         published_at: e.published_at,
         discovered_at: e.discovered_at,
         is_read: e.is_read,

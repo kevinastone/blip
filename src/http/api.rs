@@ -11,7 +11,7 @@ use crate::domain::{
     EntrySortOrder, EntryStatusFilter, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
 };
 use crate::error::AppResult;
-use crate::feeds::ParsedFeed;
+use crate::ingest::ParsedFeed;
 use crate::service::AppService;
 
 pub fn router() -> Router<AppService> {
@@ -124,42 +124,25 @@ async fn list_tags(State(svc): State<AppService>) -> AppResult<Json<Vec<String>>
     Ok(Json(tags))
 }
 
-#[derive(Serialize)]
-struct WatchlistDto {
-    #[serde(flatten)]
-    inner: Watchlist,
-    masked_feed_url: String,
-}
-
-impl From<Watchlist> for WatchlistDto {
-    fn from(w: Watchlist) -> Self {
-        let masked_feed_url = w.masked_feed_url();
-        Self {
-            inner: w,
-            masked_feed_url,
-        }
-    }
-}
-
-async fn list_watchlists(State(svc): State<AppService>) -> AppResult<Json<Vec<WatchlistDto>>> {
+async fn list_watchlists(State(svc): State<AppService>) -> AppResult<Json<Vec<Watchlist>>> {
     let items = svc.list_watchlists().await?;
-    Ok(Json(items.into_iter().map(WatchlistDto::from).collect()))
+    Ok(Json(items))
 }
 
 async fn get_watchlist(
     State(svc): State<AppService>,
     Path(id): Path<i64>,
-) -> AppResult<Json<WatchlistDto>> {
+) -> AppResult<Json<Watchlist>> {
     let item = svc.get_watchlist(id).await?;
-    Ok(Json(WatchlistDto::from(item)))
+    Ok(Json(item))
 }
 
 async fn create_watchlist(
     State(svc): State<AppService>,
     Json(input): Json<CreateWatchlistInput>,
-) -> AppResult<(StatusCode, Json<WatchlistDto>)> {
+) -> AppResult<(StatusCode, Json<Watchlist>)> {
     let created = svc.create_watchlist(input).await?;
-    Ok((StatusCode::CREATED, Json(WatchlistDto::from(created))))
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 #[derive(Deserialize)]
@@ -180,9 +163,9 @@ async fn update_watchlist(
     State(svc): State<AppService>,
     Path(id): Path<i64>,
     Json(input): Json<UpdateWatchlistInput>,
-) -> AppResult<Json<WatchlistDto>> {
+) -> AppResult<Json<Watchlist>> {
     let updated = svc.update_watchlist(id, input).await?;
-    Ok(Json(WatchlistDto::from(updated)))
+    Ok(Json(updated))
 }
 
 async fn delete_watchlist(

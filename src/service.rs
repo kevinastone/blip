@@ -4,13 +4,12 @@ use crate::config::{AppConfig, ReconcileMode, TargetKind};
 use crate::dispatch::{DispatchReceipt, Dispatcher, TargetSummary};
 use crate::domain::{
     BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
-    UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    HttpUrl, PollInterval, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
 };
 use crate::error::{AppError, AppResult};
-use crate::feeds::{FeedFetcher, ParsedFeed};
+use crate::ingest::{FeedFetcher, ParsedFeed, PollerHandle};
 use crate::metrics::MetricsRegistry;
-use crate::poller::PollerHandle;
-use crate::store::{NewWatchlistRow, Store, fallback_title_for_url, normalize_url_str};
+use crate::storage::{NewWatchlistRow, Store};
 
 #[derive(Clone)]
 pub struct AppService {
@@ -81,32 +80,39 @@ impl AppService {
     pub async fn create_watchlist(&self, input: CreateWatchlistInput) -> AppResult<Watchlist> {
         self.ensure_mutable_watchlists()?;
 
-        let parsed = validate_http_url(&input.feed_url)?;
-        if let Some(secs) = input.poll_interval_secs
-            && secs < 30
+        let feed_url = SecretFeedUrl::parse(&input.feed_url).map_err(AppError::Validation)?;
+        let poll_interval_secs = match input.poll_interval_secs {
+            Some(secs) => Some(PollInterval::try_new(secs).map_err(AppError::Validation)?),
+            None => None,
+        };
+        let site_url = match input
+            .site_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         {
-            return Err(AppError::Validation(
-                "poll_interval_secs must be >= 30 (or omitted to inherit default)".to_string(),
-            ));
-        }
+            Some(raw) => Some(HttpUrl::parse(raw).ok_or_else(|| {
+                AppError::Validation("site_url must start with http:// or https://".to_string())
+            })?),
+            None => None,
+        };
 
-        let normalized_url = normalize_url_str(parsed.as_str());
         let title = input
             .title
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned)
-            .unwrap_or_else(|| fallback_title_for_url(&normalized_url));
+            .unwrap_or_else(|| feed_url.fallback_title());
 
         let wl = self
             .store
             .create_watchlist(NewWatchlistRow {
                 title,
-                feed_url: normalized_url,
-                site_url: input.site_url,
+                feed_url,
+                site_url,
                 tag: input.tag,
-                poll_interval_secs: input.poll_interval_secs,
+                poll_interval_secs,
                 enabled: input.enabled.unwrap_or(true),
                 managed_by_config: false,
             })
@@ -122,14 +128,9 @@ impl AppService {
     pub async fn update_watchlist(
         &self,
         id: i64,
-        mut input: UpdateWatchlistInput,
+        input: UpdateWatchlistInput,
     ) -> AppResult<Watchlist> {
         self.ensure_mutable_watchlists()?;
-
-        if let Some(ref url_str) = input.feed_url {
-            let parsed = validate_http_url(url_str)?;
-            input.feed_url = Some(parsed.into());
-        }
 
         let updated = self.store.update_watchlist(id, input).await?;
         if updated.enabled {
@@ -267,19 +268,4 @@ impl AppService {
         }
         Ok(())
     }
-}
-
-fn validate_http_url(raw: &str) -> AppResult<url::Url> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::Validation("feed_url cannot be empty".to_string()));
-    }
-    let parsed =
-        url::Url::parse(trimmed).map_err(|e| AppError::Validation(format!("invalid URL: {e}")))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(AppError::Validation(
-            "URL must start with http:// or https://".to_string(),
-        ));
-    }
-    Ok(parsed)
 }

@@ -1,3 +1,7 @@
+mod types;
+
+pub use types::{HttpUrl, PayloadUrl, PollInterval, SanitizedHtml, SecretFeedUrl};
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -43,14 +47,15 @@ impl PayloadKind {
 pub struct Watchlist {
     pub id: i64,
     pub title: String,
-    #[serde(skip_serializing)]
-    pub feed_url: String,
-    pub site_url: Option<String>,
+    /// Masked automatically on JSON serialization under `masked_feed_url`.
+    #[serde(rename = "masked_feed_url")]
+    pub feed_url: SecretFeedUrl,
+    pub site_url: Option<HttpUrl>,
     pub tag: Option<String>,
     /// Explicit per-watchlist override; `None` means it inherits `polling.default_interval_secs` from config.
-    pub poll_interval_secs: Option<i32>,
+    pub poll_interval_secs: Option<PollInterval>,
     /// Effective interval after resolving `poll_interval_secs.unwrap_or(default_interval_secs)`.
-    pub effective_poll_interval_secs: i32,
+    pub effective_poll_interval_secs: PollInterval,
     pub enabled: bool,
     pub managed_by_config: bool,
     pub etag: Option<String>,
@@ -67,7 +72,7 @@ pub struct Watchlist {
 impl Watchlist {
     /// Masks sensitive query parameters (e.g. apikey, passkey, token, r) for UI display.
     pub fn masked_feed_url(&self) -> String {
-        mask_sensitive_url(&self.feed_url)
+        self.feed_url.masked()
     }
 
     pub fn last_polled_relative(&self) -> String {
@@ -78,7 +83,7 @@ impl Watchlist {
     }
 
     pub fn interval_human(&self) -> String {
-        let secs = self.effective_poll_interval_secs;
+        let secs = self.effective_poll_interval_secs.as_secs();
         let suffix = if self.poll_interval_secs.is_none() {
             " (default)"
         } else {
@@ -135,15 +140,15 @@ pub struct Entry {
     pub watchlist_tag: Option<String>,
     pub guid: String,
     pub title: String,
-    pub entry_url: Option<String>,
-    pub download_url: Option<String>,
+    pub entry_url: Option<HttpUrl>,
+    pub download_url: Option<PayloadUrl>,
     pub payload_kind: PayloadKind,
     pub size_bytes: Option<i64>,
     pub seeders: Option<i32>,
     pub peers: Option<i32>,
     pub category: Option<String>,
     pub infohash: Option<String>,
-    pub summary: Option<String>,
+    pub summary: Option<SanitizedHtml>,
     pub published_at: Option<DateTime<Utc>>,
     pub discovered_at: DateTime<Utc>,
     pub is_read: bool,
@@ -160,7 +165,10 @@ impl Entry {
     }
 
     pub fn primary_action_url(&self) -> Option<&str> {
-        self.download_url.as_deref().or(self.entry_url.as_deref())
+        self.download_url
+            .as_ref()
+            .map(PayloadUrl::as_str)
+            .or_else(|| self.entry_url.as_ref().map(HttpUrl::as_str))
     }
 }
 
@@ -168,15 +176,15 @@ impl Entry {
 pub struct NewEntry {
     pub guid: String,
     pub title: String,
-    pub entry_url: Option<String>,
-    pub download_url: Option<String>,
+    pub entry_url: Option<HttpUrl>,
+    pub download_url: Option<PayloadUrl>,
     pub payload_kind: PayloadKind,
     pub size_bytes: Option<i64>,
     pub seeders: Option<i32>,
     pub peers: Option<i32>,
     pub category: Option<String>,
     pub infohash: Option<String>,
-    pub summary: Option<String>,
+    pub summary: Option<SanitizedHtml>,
     pub published_at: Option<DateTime<Utc>>,
 }
 
@@ -314,7 +322,7 @@ pub enum PollOutcome {
     },
     Success {
         discovered_title: Option<String>,
-        site_url: Option<String>,
+        site_url: Option<HttpUrl>,
         etag: Option<String>,
         last_modified: Option<String>,
         entries: Vec<NewEntry>,
@@ -403,24 +411,4 @@ pub fn mask_sensitive_url(raw: &str) -> String {
         }
     }
     parsed.into()
-}
-
-/// Allows only `http://` and `https://` URLs (blocks `javascript:`, `data:`, `file:`, etc.).
-pub fn sanitize_http_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let parsed = url::Url::parse(trimmed).ok()?;
-    matches!(parsed.scheme(), "http" | "https").then(|| trimmed.to_string())
-}
-
-/// Allows `http://`, `https://`, and `magnet:` URLs for download/enclosure links.
-pub fn sanitize_download_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let parsed = url::Url::parse(trimmed).ok()?;
-    matches!(parsed.scheme(), "http" | "https" | "magnet").then(|| trimmed.to_string())
 }

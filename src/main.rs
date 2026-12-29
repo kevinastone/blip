@@ -6,10 +6,9 @@ use tracing_subscriber::EnvFilter;
 use blip::build_router;
 use blip::config::{AppConfig, LogFormat};
 use blip::dispatch::Dispatcher;
-use blip::feeds::FeedFetcher;
-use blip::poller::spawn_background_workers;
+use blip::ingest::{FeedFetcher, spawn_background_workers};
 use blip::service::AppService;
-use blip::store::Store;
+use blip::storage::Store;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
