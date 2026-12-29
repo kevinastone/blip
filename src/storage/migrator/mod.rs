@@ -1,5 +1,6 @@
 pub mod m0001_init;
 pub mod m0002_sort_and_window_retention;
+pub mod m0003_watchlist_url;
 
 use sea_orm_migration::prelude::*;
 
@@ -11,6 +12,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m0001_init::Migration),
             Box::new(m0002_sort_and_window_retention::Migration),
+            Box::new(m0003_watchlist_url::Migration),
         ]
     }
 }

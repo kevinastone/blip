@@ -8,7 +8,7 @@ use tokio::task::JoinSet;
 
 use super::fetcher::{FeedFetcher, FetchError, FetchResult};
 use crate::config::{PollingConfig, RetentionConfig};
-use crate::domain::{PollOutcome, Watchlist};
+use crate::domain::{DueWatchlist, PollOutcome, PollOutcomeKind, PollRecord};
 use crate::metrics::MetricsRegistry;
 use crate::storage::Store;
 
@@ -84,7 +84,7 @@ async fn run_poller_loop(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     tracing::info!(
-        default_interval_secs = cfg.default_interval_secs,
+        default_interval_secs = cfg.default_interval_secs.as_secs(),
         tick_secs = cfg.tick_secs,
         concurrency = cfg.concurrency,
         "started feed poller"
@@ -138,7 +138,7 @@ pub async fn poll_due_batch_with_metrics(
 
         tasks.spawn(async move {
             let _permit = permit;
-            poll_single_watchlist_with_metrics(&st, &ft, &c, &wl, m.as_ref()).await;
+            poll_single_watchlist(&st, &ft, &c, &wl, m.as_ref()).await;
         });
     }
 
@@ -155,61 +155,23 @@ pub async fn poll_single_watchlist(
     store: &Store,
     fetcher: &FeedFetcher,
     cfg: &PollingConfig,
-    wl: &Watchlist,
-) {
-    poll_single_watchlist_with_metrics(store, fetcher, cfg, wl, None).await;
-}
-
-async fn poll_single_watchlist_with_metrics(
-    store: &Store,
-    fetcher: &FeedFetcher,
-    cfg: &PollingConfig,
-    wl: &Watchlist,
+    wl: &DueWatchlist,
     metrics: Option<&MetricsRegistry>,
 ) {
     let started = Instant::now();
     let polled_at = Utc::now();
-    let base_interval = i64::from(wl.effective_poll_interval_secs.as_secs());
+    let base_interval = i64::from(wl.effective_poll_interval.as_secs());
 
-    let res = fetcher
-        .fetch(
-            wl.feed_url.expose_secret(),
-            wl.etag.as_deref(),
-            wl.last_modified.as_deref(),
-        )
-        .await;
+    let res = fetcher.fetch(wl.url.expose_secret(), &wl.cache).await;
     let elapsed = started.elapsed();
 
-    let (outcome, kind) = match res {
+    let (next_delay_secs, outcome) = match res {
         Ok(FetchResult::NotModified) => {
-            let next_poll_at = polled_at + jittered_delta(base_interval, cfg.jitter_ratio);
             tracing::debug!(watchlist_id = wl.id, title = %wl.title, "feed not modified (304)");
-            (
-                PollOutcome::NotModified {
-                    polled_at,
-                    next_poll_at,
-                },
-                "not_modified",
-            )
+            (base_interval, PollOutcome::NotModified)
         }
-        Ok(FetchResult::Fetched {
-            feed,
-            etag,
-            last_modified,
-        }) => {
-            let next_poll_at = polled_at + jittered_delta(base_interval, cfg.jitter_ratio);
-            (
-                PollOutcome::Success {
-                    discovered_title: feed.title,
-                    site_url: feed.site_url,
-                    etag,
-                    last_modified,
-                    entries: feed.entries,
-                    polled_at,
-                    next_poll_at,
-                },
-                "fetched",
-            )
+        Ok(FetchResult::Fetched { feed, cache }) => {
+            (base_interval, PollOutcome::Fetched { feed, cache })
         }
         Err(err) => {
             let retry_hint = match &err {
@@ -224,7 +186,6 @@ async fn poll_single_watchlist_with_metrics(
                 cfg.max_backoff_secs,
                 retry_hint,
             );
-            let next_poll_at = polled_at + jittered_delta(backoff_secs, cfg.jitter_ratio);
             tracing::warn!(
                 watchlist_id = wl.id,
                 title = %wl.title,
@@ -233,24 +194,25 @@ async fn poll_single_watchlist_with_metrics(
                 "feed poll failed"
             );
             (
-                PollOutcome::Failure {
+                backoff_secs,
+                PollOutcome::Failed {
                     error: err.to_string(),
-                    polled_at,
-                    next_poll_at,
                 },
-                "error",
             )
         }
     };
 
-    match store.record_poll_outcome(wl.id, outcome).await {
+    let record = PollRecord {
+        polled_at,
+        next_poll_at: polled_at + jittered_delta(next_delay_secs, cfg.jitter_ratio),
+        outcome,
+    };
+    let kind = record.outcome.kind();
+
+    match store.record_poll_outcome(wl.id, record).await {
         Ok(inserted) => {
             if let Some(m) = metrics {
-                match kind {
-                    "fetched" => m.record_poll_fetched(elapsed, inserted as u64),
-                    "not_modified" => m.record_poll_not_modified(elapsed),
-                    _ => m.record_poll_error(elapsed),
-                }
+                m.record_poll(kind, elapsed, inserted as u64);
             }
             if inserted > 0 {
                 tracing::info!(
@@ -263,7 +225,7 @@ async fn poll_single_watchlist_with_metrics(
         }
         Err(err) => {
             if let Some(m) = metrics {
-                m.record_poll_error(elapsed);
+                m.record_poll(PollOutcomeKind::Error, elapsed, 0);
             }
             tracing::error!(
                 watchlist_id = wl.id,

@@ -64,16 +64,17 @@ secretWatchlists: []
 secretTargets: []
   # - id: sabnzbd
   #   name: SABnzbd
-  #   kind: sabnzbd
-  #   url: http://sabnzbd.media.svc:8080
-  #   api_key: replace-me
   #   auto_mark_read: true
+  #   sabnzbd:
+  #     url: http://sabnzbd.media.svc:8080
+  #     api_key: replace-me
   # - id: qbittorrent
   #   name: qBittorrent
-  #   kind: qbittorrent
-  #   url: http://qbittorrent.media.svc:8080
-  #   api_key: "${QBIT_API_KEY}" # qBittorrent >= v5.2.0 (or use username/password for older versions)
   #   auto_mark_read: true
+  #   qbittorrent:
+  #     url: http://qbittorrent.media.svc:8080
+  #     auth:
+  #       api_key: "${QBIT_API_KEY}" # qBittorrent >= v5.2.0 (or username/password for older versions)
 
 # Names of existing Kubernetes Secrets (e.g. from SOPS / ExternalSecrets / SealedSecrets)
 # containing `*.yaml` / `*.toml` config fragments (such as `20-watchlists.yaml`)

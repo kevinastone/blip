@@ -1,0 +1,26 @@
+{% let kind_slug = item.payload_kind.as_str() %}
+<span class="badge badge-{{ kind_slug }}">{{ kind_slug|upper }}</span>
+
+<a href="/?status={{ status_param }}&amp;watchlist_id={{ item.watchlist.id }}" class="badge badge-watchlist">
+  {{ item.watchlist.title }}
+</a>
+
+{% if let Some(tag) = &item.watchlist.tag %}
+<a href="/?status={{ status_param }}&amp;tag={{ tag }}" class="badge badge-tag">#{{ tag }}</a>
+{% endif %}
+
+{% if let Some(size_label) = self::format_size(&item.size_bytes) %}
+<span class="meta-mono">{{ size_label }}</span>
+{% endif %}
+
+{% if let Some(swarm_label) = self::format_swarm(&item.seeders, &item.peers) %}
+<span class="meta-mono swarm-good">{{ swarm_label }}</span>
+{% endif %}
+
+{% if let Some(category) = &item.category %}
+<span>{{ category }}</span>
+{% endif %}
+
+{% let effective_ts = item.effective_time() %}
+{% let age_iso = effective_ts.to_rfc3339() %}
+<time datetime="{{ age_iso }}" data-time-format="tooltip" title="{{ age_iso }}">{{ self::format_relative_time(&effective_ts) }}</time>

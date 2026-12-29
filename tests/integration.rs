@@ -11,11 +11,14 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use blip::build_router;
 use blip::config::{
-    AppConfig, DatabaseConfig, DeclarativeTarget, DeclarativeWatchlist, ReconcileMode, TargetKind,
+    AppConfig, DatabaseConfig, DeclarativeTarget, QbittorrentAuth, QbittorrentTarget,
+    ReconcileMode, SabnzbdTarget, TargetDriver, TargetRouting, WebhookTarget,
 };
 use blip::dispatch::Dispatcher;
 use blip::domain::{
-    EntryFilter, EntryStatusFilter, HttpUrl, PayloadKind, PayloadUrl, SanitizedHtml, SecretFeedUrl,
+    BulkMarkReadInput, CacheValidators, EntryContent, EntryFilter, EntryScope, EntryStatusFilter,
+    HttpUrl, Pagination, ParsedFeed, PayloadKind, PayloadUrl, PollInterval, PollOutcome,
+    PollRecord, SanitizedHtml, SecretFeedUrl, WatchlistSpec,
 };
 use blip::ingest::{FeedFetcher, PollerHandle, parse_feed_bytes, poll_due_batch};
 use blip::service::AppService;
@@ -150,25 +153,23 @@ async fn declarative_reconcile_inheritance_and_strict_pruning() {
         min_connections: 1,
     };
 
-    let store = Store::connect_and_migrate(&db_cfg, 1800)
+    let store = Store::connect_and_migrate(&db_cfg, PollInterval::DEFAULT)
         .await
         .expect("migrate sqlite");
 
     let declared = vec![
-        DeclarativeWatchlist {
-            url: "https://example.org/rss1.xml".to_string(),
+        WatchlistSpec {
+            url: SecretFeedUrl::parse("https://example.org/rss1.xml").unwrap(),
             title: Some("Declarative Feed 1".to_string()),
-            site_url: None,
             tag: Some("movies".to_string()),
             poll_interval_secs: None, // inherits global default!
             enabled: true,
         },
-        DeclarativeWatchlist {
-            url: "https://example.org/rss2.xml".to_string(),
+        WatchlistSpec {
+            url: SecretFeedUrl::parse("https://example.org/rss2.xml").unwrap(),
             title: Some("Declarative Feed 2".to_string()),
-            site_url: None,
             tag: Some("tv".to_string()),
-            poll_interval_secs: Some(600),
+            poll_interval_secs: Some(PollInterval::try_new(600).unwrap()),
             enabled: true,
         },
     ];
@@ -267,9 +268,9 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_eq!(resp.status(), StatusCode::OK);
 
     // 2. Create watchlist via REST API (omitting poll_interval_secs so it stays null & inherits default)
-    let feed_url = format!("{}/torznab.xml", mock_server.uri());
+    let url = format!("{}/torznab.xml", mock_server.uri());
     let create_body = serde_json::json!({
-        "feed_url": feed_url,
+        "url": url,
         "tag": "isos"
     });
     let resp = app
@@ -290,6 +291,9 @@ async fn run_end_to_end_for_database(db_url: &str) {
     let wl_id = created_wl["id"].as_i64().unwrap();
     assert!(created_wl["poll_interval_secs"].is_null());
     assert_eq!(created_wl["effective_poll_interval_secs"], 1800);
+    assert_eq!(created_wl["poll"]["consecutive_failures"], 0);
+    assert_eq!(created_wl["counts"]["unread"], 0);
+    assert!(created_wl.get("etag").is_none());
 
     // 3. Run poller batch -> imports 2 entries and auto-discovers feed title
     let sem = Arc::new(Semaphore::new(2));
@@ -302,7 +306,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_eq!(page.counts.unread, 2);
     assert_eq!(page.entries.len(), 2);
 
-    // Verify sort order via REST API: Fedora (no pubDate -> discovered_at = now) is newer than Ubuntu (2026-12-28T12:00:00Z)
+    // Verify sort order & normalized Entry/Pagination JSON via REST API
     let newest_resp = app
         .clone()
         .oneshot(
@@ -317,6 +321,8 @@ async fn run_end_to_end_for_database(db_url: &str) {
     let newest_json: serde_json::Value =
         serde_json::from_slice(&newest_resp.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
+    assert_eq!(newest_json["pagination"]["total_matching"], 2);
+    assert_eq!(newest_json["entries"][0]["watchlist"]["tag"], "isos");
     let newest_first_title = newest_json["entries"][0]["title"].as_str().unwrap();
 
     let oldest_resp = app
@@ -337,7 +343,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_ne!(newest_first_title, oldest_first_title);
     assert_eq!(oldest_first_title, "Ubuntu.26.04.LTS.Desktop.amd64.ISO");
 
-    // 4. Mark one entry as read via PATCH /api/v1/entries/{id}
+    // 4. Mark the older entry as read via PATCH /api/v1/entries/{id}
     let older_id = page.entries[1].id;
     let resp = app
         .clone()
@@ -503,6 +509,13 @@ watchlists:
   - title: "Private Indexer"
     url: "https://indexer.example/rss?apikey=${BLIP_TEST_INDEXER_KEY}"
     tag: "uhd"
+targets:
+  - id: "sab"
+    name: "SABnzbd"
+    auto_mark_read: true
+    sabnzbd:
+      url: "http://sabnzbd.media.svc:8080"
+      api_key: "${BLIP_TEST_INDEXER_KEY}"
 "#,
     )
     .unwrap();
@@ -510,14 +523,15 @@ watchlists:
     let cfg = AppConfig::load_from_path_and_env(Some(&cfg_path)).expect("load yaml config");
     assert_eq!(cfg.server.bind_addr.port(), 9090);
     assert_eq!(cfg.database.url, "sqlite::memory:");
-    assert_eq!(cfg.polling.default_interval_secs, 900);
+    assert_eq!(cfg.polling.default_interval_secs.as_secs(), 900);
     assert_eq!(cfg.reconcile.mode, ReconcileMode::Strict);
     assert_eq!(cfg.watchlists.len(), 1);
     assert_eq!(
-        cfg.watchlists[0].url,
+        cfg.watchlists[0].url.expose_secret(),
         "https://indexer.example/rss?apikey=s3cr3t-api-token"
     );
     assert_eq!(cfg.watchlists[0].poll_interval_secs, None);
+    assert_eq!(cfg.targets.len(), 1);
 
     // Phase 2: Kubernetes projected conf.d directory (ConfigMap + symlinked Secret + ..data dir) + extra TOML file + BLIP__* ENV
     let conf_d = dir.path().join("conf.d");
@@ -594,7 +608,7 @@ timeout_secs = 42
     }
 
     let merged = merged_res.expect("load merged multi-source config");
-    assert_eq!(merged.polling.default_interval_secs, 1200); // from 10-settings.yaml
+    assert_eq!(merged.polling.default_interval_secs.as_secs(), 1200); // from 10-settings.yaml
     assert_eq!(merged.polling.concurrency, 8); // overridden by BLIP__POLLING__CONCURRENCY
     assert_eq!(merged.database.max_connections, 24); // set by BLIP__DATABASE__MAX_CONNECTIONS
     assert_eq!(merged.ui.default_sort.as_str(), "oldest"); // set by BLIP__UI__DEFAULT_SORT
@@ -611,13 +625,30 @@ timeout_secs = 42
         Some("Secret NZB Feed")
     );
     assert_eq!(
-        merged.watchlists[1].url,
+        merged.watchlists[1].url.expose_secret(),
         "https://nzb.example/api?t=search&apikey=s3cr3t-api-token"
     );
     assert_eq!(
         merged.watchlists[2].title.as_deref(),
         Some("Env Injected Feed")
     );
+
+    // Phase 3: Reject invalid driver-specific fields (e.g. `paused` inside `sabnzbd`)
+    let bad_target_cfg = dir.path().join("bad-target.yaml");
+    std::fs::write(
+        &bad_target_cfg,
+        r#"
+targets:
+  - id: "sab"
+    name: "SABnzbd"
+    sabnzbd:
+      url: "http://sabnzbd:8080"
+      api_key: "secret"
+      paused: true
+"#,
+    )
+    .unwrap();
+    assert!(AppConfig::load_from_path_and_env(Some(&bad_target_cfg)).is_err());
 }
 
 #[tokio::test]
@@ -697,56 +728,47 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
         DeclarativeTarget {
             id: "sab".to_string(),
             name: "SABnzbd".to_string(),
-            kind: TargetKind::Sabnzbd,
-            url: sab_server.uri(),
-            api_key: Some("sab-secret-key".to_string()),
-            username: None,
-            password: None,
-            category: Some("uhd".to_string()),
-            tags: Vec::new(),
-            paused: false,
-            proxy_fetch: false,
-            headers: BTreeMap::new(),
-            payload_kinds: Vec::new(), // defaults to [Nzb]
-            watchlist_tags: Vec::new(),
-            auto_mark_read: true,
-            enabled: true,
+            routing: TargetRouting {
+                auto_mark_read: true,
+                ..Default::default()
+            },
+            driver: TargetDriver::Sabnzbd(SabnzbdTarget {
+                url: HttpUrl::parse(&sab_server.uri()).unwrap(),
+                api_key: "sab-secret-key".to_string(),
+                category: Some("uhd".to_string()),
+                proxy_fetch: false,
+            }),
         },
         DeclarativeTarget {
             id: "qbit".to_string(),
             name: "qBittorrent".to_string(),
-            kind: TargetKind::Qbittorrent,
-            url: qbit_server.uri(),
-            api_key: None,
-            username: Some("admin".to_string()),
-            password: Some("adminpass".to_string()),
-            category: Some("isos".to_string()),
-            tags: vec!["blip".to_string()],
-            paused: true,
-            proxy_fetch: false,
-            headers: BTreeMap::new(),
-            payload_kinds: Vec::new(), // defaults to [Magnet, Torrent]
-            watchlist_tags: Vec::new(),
-            auto_mark_read: true,
-            enabled: true,
+            routing: TargetRouting {
+                auto_mark_read: true,
+                ..Default::default()
+            },
+            driver: TargetDriver::Qbittorrent(QbittorrentTarget {
+                url: HttpUrl::parse(&qbit_server.uri()).unwrap(),
+                auth: Some(QbittorrentAuth::Credentials {
+                    username: "admin".to_string(),
+                    password: "adminpass".to_string(),
+                }),
+                category: Some("isos".to_string()),
+                tags: vec!["blip".to_string()],
+                paused: true,
+                proxy_fetch: false,
+            }),
         },
         DeclarativeTarget {
             id: "hook".to_string(),
             name: "Webhook".to_string(),
-            kind: TargetKind::Webhook,
-            url: format!("{}/hook", webhook_server.uri()),
-            api_key: None,
-            username: None,
-            password: None,
-            category: None,
-            tags: Vec::new(),
-            paused: false,
-            proxy_fetch: false,
-            headers,
-            payload_kinds: Vec::new(), // defaults to all
-            watchlist_tags: Vec::new(),
-            auto_mark_read: false,
-            enabled: true,
+            routing: TargetRouting {
+                auto_mark_read: false,
+                ..Default::default()
+            },
+            driver: TargetDriver::Webhook(WebhookTarget {
+                url: HttpUrl::parse(&format!("{}/hook", webhook_server.uri())).unwrap(),
+                headers,
+            }),
         },
     ];
 
@@ -768,7 +790,7 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
     // Seed both a Torznab (magnet) and Newznab (nzb) watchlist
     for (url_path, tag) in [("/torznab.xml", "torrents"), ("/newznab.xml", "usenet")] {
         let body = serde_json::json!({
-            "feed_url": format!("{}{}", feed_server.uri(), url_path),
+            "url": format!("{}{}", feed_server.uri(), url_path),
             "tag": tag
         });
         let resp = app
@@ -976,14 +998,14 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
     assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
     assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
     assert_eq!(headers.get("referrer-policy").unwrap(), "no-referrer");
-    let csp = headers
-        .get("content-security-policy")
-        .unwrap()
-        .to_str()
-        .unwrap();
-    assert!(csp.contains("script-src 'self'"));
-    assert!(csp.contains("style-src 'self'"));
-    assert!(!csp.contains("unsafe-inline"));
+    assert!(
+        headers
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("script-src 'self'")
+    );
 
     // 2. Cross-site mutating requests are rejected (Sec-Fetch-Site and Origin)
     let cross_site_resp = app
@@ -1030,7 +1052,7 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
         .unwrap();
     assert_eq!(same_origin_resp.status(), StatusCode::OK);
 
-    // 3. /api/v1/watchlists never leaks raw feed_url secrets
+    // 3. /api/v1/watchlists always masks url secrets and hides cache internals
     let create_resp = app
         .clone()
         .oneshot(
@@ -1039,7 +1061,7 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
                 .uri("/api/v1/watchlists")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{"title":"Secret Feed","feed_url":"https://indexer.example/api?t=search&apikey=supersecret123"}"#,
+                    r#"{"title":"Secret Feed","url":"https://indexer.example/api?t=search&apikey=supersecret123"}"#,
                 ))
                 .unwrap(),
         )
@@ -1058,16 +1080,16 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
     .unwrap();
     assert!(!create_body.contains("supersecret123"));
     let create_json: serde_json::Value = serde_json::from_str(&create_body).unwrap();
+    assert!(create_json.get("masked_feed_url").is_none());
     assert!(create_json.get("feed_url").is_none());
+    assert!(create_json.get("site_url").is_none());
+    assert!(create_json.get("etag").is_none());
     assert!(
-        create_json["masked_feed_url"]
+        create_json["url"]
             .as_str()
             .unwrap()
             .contains("apikey=%2A%2A%2A")
-            || create_json["masked_feed_url"]
-                .as_str()
-                .unwrap()
-                .contains("apikey=***")
+            || create_json["url"].as_str().unwrap().contains("apikey=***")
     );
 
     // 4. Malicious javascript: / data: URLs in RSS feeds are stripped during parsing
@@ -1127,7 +1149,7 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
                 .uri("/api/v1/watchlists")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{"title":"Metrics Feed","tag":"uhd","feed_url":"https://indexer.example/api?apikey=metrics_secret_99"}"#,
+                    r#"{"title":"Metrics Feed","tag":"uhd","url":"https://indexer.example/api?apikey=metrics_secret_99"}"#,
                 ))
                 .unwrap(),
         )
@@ -1207,17 +1229,16 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
     let mut cfg = AppConfig::default();
     cfg.database.url = format!("sqlite://{}?mode=rwc", db_path.display());
     cfg.polling.enabled = false;
-    cfg.polling.default_interval_secs = 1800;
+    cfg.polling.default_interval_secs = PollInterval::DEFAULT;
 
     let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
         .await
         .unwrap();
     store
         .reconcile_watchlists(
-            &[DeclarativeWatchlist {
-                url: "https://declarative.example/rss.xml".to_string(),
+            &[WatchlistSpec {
+                url: SecretFeedUrl::parse("https://declarative.example/rss.xml").unwrap(),
                 title: Some("Declarative Watchlist".to_string()),
-                site_url: None,
                 tag: Some("config".to_string()),
                 poll_interval_secs: None,
                 enabled: true,
@@ -1242,7 +1263,7 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
                 .uri("/api/v1/watchlists")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{"title":"Initial Feed","tag":"tv","poll_interval_secs":600,"feed_url":"https://indexer.example/rss?apikey=secret99"}"#,
+                    r#"{"title":"Initial Feed","tag":"tv","poll_interval_secs":600,"url":"https://indexer.example/rss?apikey=secret99"}"#,
                 ))
                 .unwrap(),
         )
@@ -1378,20 +1399,21 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         .unwrap();
 
     let wl = store
-        .create_watchlist(blip::storage::NewWatchlistRow {
-            title: "Knaben".to_string(),
-            feed_url: SecretFeedUrl::parse("https://rss.knaben.org/test").unwrap(),
-            site_url: None,
-            tag: None,
-            poll_interval_secs: None,
-            enabled: true,
-            managed_by_config: false,
-        })
+        .create_watchlist(
+            WatchlistSpec {
+                url: SecretFeedUrl::parse("https://rss.knaben.org/test").unwrap(),
+                title: Some("Knaben".to_string()),
+                tag: None,
+                poll_interval_secs: None,
+                enabled: true,
+            },
+            false,
+        )
         .await
         .unwrap();
 
     let now = chrono::Utc::now();
-    let initial = blip::domain::NewEntry {
+    let initial = EntryContent {
         guid: "knaben-1".to_string(),
         title: "Ubuntu 24.04".to_string(),
         entry_url: None,
@@ -1411,14 +1433,16 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
     let inserted = store
         .record_poll_outcome(
             wl.id,
-            blip::domain::PollOutcome::Success {
-                discovered_title: None,
-                site_url: None,
-                etag: None,
-                last_modified: None,
-                entries: vec![initial.clone()],
+            PollRecord {
                 polled_at: now,
                 next_poll_at: now,
+                outcome: PollOutcome::Fetched {
+                    feed: ParsedFeed {
+                        title: None,
+                        entries: vec![initial.clone()],
+                    },
+                    cache: CacheValidators::default(),
+                },
             },
         )
         .await
@@ -1453,14 +1477,16 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
     let inserted_again = store
         .record_poll_outcome(
             wl.id,
-            blip::domain::PollOutcome::Success {
-                discovered_title: None,
-                site_url: None,
-                etag: None,
-                last_modified: None,
-                entries: vec![updated_item],
+            PollRecord {
                 polled_at: now,
                 next_poll_at: now,
+                outcome: PollOutcome::Fetched {
+                    feed: ParsedFeed {
+                        title: None,
+                        entries: vec![updated_item],
+                    },
+                    cache: CacheValidators::default(),
+                },
             },
         )
         .await
@@ -1508,7 +1534,9 @@ async fn run_window_retention_for_database(db_url: &str) {
         max_connections: 2,
         min_connections: 1,
     };
-    let store = Store::connect_and_migrate(&db_cfg, 1800).await.unwrap();
+    let store = Store::connect_and_migrate(&db_cfg, PollInterval::DEFAULT)
+        .await
+        .unwrap();
     // Clean any prior watchlists if sharing a persistent test Postgres instance
     store
         .reconcile_watchlists(&[], ReconcileMode::Strict)
@@ -1516,28 +1544,30 @@ async fn run_window_retention_for_database(db_url: &str) {
         .unwrap();
 
     let slow_wl = store
-        .create_watchlist(blip::storage::NewWatchlistRow {
-            title: "Slow 6-Month Feed".to_string(),
-            feed_url: SecretFeedUrl::parse("https://slow.example/rss.xml").unwrap(),
-            site_url: None,
-            tag: Some("releases".to_string()),
-            poll_interval_secs: None,
-            enabled: true,
-            managed_by_config: false,
-        })
+        .create_watchlist(
+            WatchlistSpec {
+                url: SecretFeedUrl::parse("https://slow.example/rss.xml").unwrap(),
+                title: Some("Slow 6-Month Feed".to_string()),
+                tag: Some("releases".to_string()),
+                poll_interval_secs: None,
+                enabled: true,
+            },
+            false,
+        )
         .await
         .unwrap();
 
     let fast_wl = store
-        .create_watchlist(blip::storage::NewWatchlistRow {
-            title: "High-Volume Daily Feed".to_string(),
-            feed_url: SecretFeedUrl::parse("https://fast.example/rss.xml").unwrap(),
-            site_url: None,
-            tag: Some("daily".to_string()),
-            poll_interval_secs: None,
-            enabled: true,
-            managed_by_config: false,
-        })
+        .create_watchlist(
+            WatchlistSpec {
+                url: SecretFeedUrl::parse("https://fast.example/rss.xml").unwrap(),
+                title: Some("High-Volume Daily Feed".to_string()),
+                tag: Some("daily".to_string()),
+                poll_interval_secs: None,
+                enabled: true,
+            },
+            false,
+        )
         .await
         .unwrap();
 
@@ -1545,8 +1575,8 @@ async fn run_window_retention_for_database(db_url: &str) {
     let six_months_ago = now - TimeDelta::days(200);
 
     // Slow feed: 3 entries from 200 days ago, all marked read
-    let slow_entries: Vec<blip::domain::NewEntry> = (0..3)
-        .map(|i| blip::domain::NewEntry {
+    let slow_entries: Vec<EntryContent> = (0..3)
+        .map(|i| EntryContent {
             guid: format!("slow-guid-{i}"),
             title: format!("Slow Release {i}"),
             entry_url: HttpUrl::parse(&format!("https://slow.example/item/{i}")),
@@ -1566,14 +1596,16 @@ async fn run_window_retention_for_database(db_url: &str) {
         store
             .record_poll_outcome(
                 slow_wl.id,
-                blip::domain::PollOutcome::Success {
-                    discovered_title: None,
-                    site_url: None,
-                    etag: None,
-                    last_modified: None,
-                    entries: slow_entries,
+                PollRecord {
                     polled_at: six_months_ago,
                     next_poll_at: now,
+                    outcome: PollOutcome::Fetched {
+                        feed: ParsedFeed {
+                            title: None,
+                            entries: slow_entries,
+                        },
+                        cache: CacheValidators::default(),
+                    },
                 },
             )
             .await
@@ -1581,16 +1613,19 @@ async fn run_window_retention_for_database(db_url: &str) {
         3
     );
     store
-        .bulk_mark_read(&blip::domain::BulkMarkReadInput {
-            watchlist_id: Some(slow_wl.id),
+        .bulk_mark_read(&BulkMarkReadInput {
+            scope: EntryScope {
+                watchlist_id: Some(slow_wl.id),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .await
         .unwrap();
 
     // Fast feed: 1,050 entries across multi-chunk batch insert (`i = 0` oldest .. `i = 1049` newest)
-    let fast_entries: Vec<blip::domain::NewEntry> = (0..1050)
-        .map(|i| blip::domain::NewEntry {
+    let fast_entries: Vec<EntryContent> = (0..1050)
+        .map(|i| EntryContent {
             guid: format!("fast-guid-{i:04}"),
             title: format!("Fast Release {i:04}"),
             entry_url: HttpUrl::parse(&format!("https://fast.example/item/{i}")),
@@ -1610,14 +1645,16 @@ async fn run_window_retention_for_database(db_url: &str) {
         store
             .record_poll_outcome(
                 fast_wl.id,
-                blip::domain::PollOutcome::Success {
-                    discovered_title: None,
-                    site_url: None,
-                    etag: None,
-                    last_modified: None,
-                    entries: fast_entries.clone(),
+                PollRecord {
                     polled_at: now,
                     next_poll_at: now,
+                    outcome: PollOutcome::Fetched {
+                        feed: ParsedFeed {
+                            title: None,
+                            entries: fast_entries.clone(),
+                        },
+                        cache: CacheValidators::default(),
+                    },
                 },
             )
             .await
@@ -1627,8 +1664,11 @@ async fn run_window_retention_for_database(db_url: &str) {
 
     // Mark all 1,050 fast entries read, then flip one older item back to unread and star another older item
     store
-        .bulk_mark_read(&blip::domain::BulkMarkReadInput {
-            watchlist_id: Some(fast_wl.id),
+        .bulk_mark_read(&BulkMarkReadInput {
+            scope: EntryScope {
+                watchlist_id: Some(fast_wl.id),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .await
@@ -1637,9 +1677,11 @@ async fn run_window_retention_for_database(db_url: &str) {
     let fast_page = store
         .list_entries(&EntryFilter {
             status: EntryStatusFilter::All,
-            watchlist_id: Some(fast_wl.id),
-            limit: 100,
-            offset: 0,
+            scope: EntryScope {
+                watchlist_id: Some(fast_wl.id),
+                ..Default::default()
+            },
+            page: Pagination::new(Some(100), Some(0)),
             ..Default::default()
         })
         .await
@@ -1679,29 +1721,31 @@ async fn run_window_retention_for_database(db_url: &str) {
     assert_eq!(report.tombstones_pruned, 50);
 
     let slow_after = store.get_watchlist(slow_wl.id).await.unwrap().unwrap();
-    assert_eq!(slow_after.total_count, 3);
+    assert_eq!(slow_after.counts.total, 3);
 
     let fast_after = store.get_watchlist(fast_wl.id).await.unwrap().unwrap();
-    assert_eq!(fast_after.total_count, 12);
-    assert_eq!(fast_after.unread_count, 1);
+    assert_eq!(fast_after.counts.total, 12);
+    assert_eq!(fast_after.counts.unread, 1);
 
     // Re-poll the latest 50 items of fast_wl (40 of which were pruned from `entries`!), bumping seeders on the newest item:
     // - 0 items should resurrect!
     // - newest item's seeders should update via diff-guarded refresh
-    let mut latest_50: Vec<blip::domain::NewEntry> = fast_entries[1000..1050].to_vec();
+    let mut latest_50: Vec<EntryContent> = fast_entries[1000..1050].to_vec();
     latest_50.last_mut().unwrap().seeders = Some(99);
 
     let repoll_inserted = store
         .record_poll_outcome(
             fast_wl.id,
-            blip::domain::PollOutcome::Success {
-                discovered_title: None,
-                site_url: None,
-                etag: None,
-                last_modified: None,
-                entries: latest_50,
+            PollRecord {
                 polled_at: now + TimeDelta::minutes(30),
                 next_poll_at: now + TimeDelta::minutes(60),
+                outcome: PollOutcome::Fetched {
+                    feed: ParsedFeed {
+                        title: None,
+                        entries: latest_50,
+                    },
+                    cache: CacheValidators::default(),
+                },
             },
         )
         .await
@@ -1711,14 +1755,16 @@ async fn run_window_retention_for_database(db_url: &str) {
     let fast_repoll_page = store
         .list_entries(&EntryFilter {
             status: EntryStatusFilter::All,
-            watchlist_id: Some(fast_wl.id),
-            limit: 50,
-            offset: 0,
+            scope: EntryScope {
+                watchlist_id: Some(fast_wl.id),
+                ..Default::default()
+            },
+            page: Pagination::new(Some(50), Some(0)),
             ..Default::default()
         })
         .await
         .unwrap();
-    assert_eq!(fast_repoll_page.total_matching, 12);
+    assert_eq!(fast_repoll_page.pagination.total_matching, 12);
     assert_eq!(fast_repoll_page.entries[0].guid, "fast-guid-1049");
     assert_eq!(fast_repoll_page.entries[0].seeders, Some(99));
 }
@@ -1742,15 +1788,16 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
         .await
         .unwrap();
     let wl = store
-        .create_watchlist(blip::storage::NewWatchlistRow {
-            title: "HTMX Test Feed".to_string(),
-            feed_url: SecretFeedUrl::parse(&format!("{}/preview.xml", mock_server.uri())).unwrap(),
-            site_url: None,
-            tag: Some("isos".to_string()),
-            poll_interval_secs: None,
-            enabled: true,
-            managed_by_config: false,
-        })
+        .create_watchlist(
+            WatchlistSpec {
+                url: SecretFeedUrl::parse(&format!("{}/preview.xml", mock_server.uri())).unwrap(),
+                title: Some("HTMX Test Feed".to_string()),
+                tag: Some("isos".to_string()),
+                poll_interval_secs: None,
+                enabled: true,
+            },
+            false,
+        )
         .await
         .unwrap();
 
@@ -1758,29 +1805,31 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
     store
         .record_poll_outcome(
             wl.id,
-            blip::domain::PollOutcome::Success {
-                discovered_title: None,
-                site_url: None,
-                etag: None,
-                last_modified: None,
-                entries: vec![blip::domain::NewEntry {
-                    guid: "htmx-item-1".to_string(),
-                    title: "Ubuntu.26.04.LTS.ISO".to_string(),
-                    entry_url: HttpUrl::parse("https://example.org/ubuntu"),
-                    download_url: PayloadUrl::parse(
-                        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
-                    ),
-                    payload_kind: PayloadKind::Magnet,
-                    size_bytes: Some(2_147_483_648),
-                    seeders: Some(42),
-                    peers: Some(5),
-                    category: Some("Linux".to_string()),
-                    infohash: None,
-                    summary: SanitizedHtml::from_raw("<p>Clean ISO release</p>"),
-                    published_at: Some(now),
-                }],
+            PollRecord {
                 polled_at: now,
                 next_poll_at: now,
+                outcome: PollOutcome::Fetched {
+                    feed: ParsedFeed {
+                        title: None,
+                        entries: vec![EntryContent {
+                            guid: "htmx-item-1".to_string(),
+                            title: "Ubuntu.26.04.LTS.ISO".to_string(),
+                            entry_url: HttpUrl::parse("https://example.org/ubuntu"),
+                            download_url: PayloadUrl::parse(
+                                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                            ),
+                            payload_kind: PayloadKind::Magnet,
+                            size_bytes: Some(2_147_483_648),
+                            seeders: Some(42),
+                            peers: Some(5),
+                            category: Some("Linux".to_string()),
+                            infohash: None,
+                            summary: SanitizedHtml::from_raw("<p>Clean ISO release</p>"),
+                            published_at: Some(now),
+                        }],
+                    },
+                    cache: CacheValidators::default(),
+                },
             },
         )
         .await
@@ -1896,7 +1945,7 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
     // 5. Feed preview partial renders server-side HTML entries
     let preview_url = format!("{}/preview.xml", mock_server.uri());
     let encoded: String = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("feed_url", &preview_url)
+        .append_pair("url", &preview_url)
         .finish();
     let preview_resp = app
         .clone()

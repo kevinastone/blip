@@ -17,34 +17,7 @@
     </div>
 
     <div class="entry-meta">
-      {% let kind_slug = item.payload_kind.as_str() %}
-      <span class="badge badge-{{ kind_slug }}">{{ kind_slug|upper }}</span>
-
-      <a href="/?status={{ status_param }}&amp;watchlist_id={{ item.watchlist_id }}" class="badge badge-watchlist">
-        {{ item.watchlist_title }}
-      </a>
-
-      {% if let Some(tag) = &item.watchlist_tag %}
-      <a href="/?status={{ status_param }}&amp;tag={{ tag }}" class="badge badge-tag">
-        #{{ tag }}
-      </a>
-      {% endif %}
-
-      {% if let Some(size_label) = self::format_size(&item.size_bytes) %}
-      <span class="meta-mono">{{ size_label }}</span>
-      {% endif %}
-
-      {% if let Some(swarm_label) = self::format_swarm(&item.seeders, &item.peers) %}
-      <span class="meta-mono swarm-good">{{ swarm_label }}</span>
-      {% endif %}
-
-      {% if let Some(category) = &item.category %}
-      <span>{{ category }}</span>
-      {% endif %}
-
-      {% let effective_ts = item.effective_time() %}
-      {% let age_iso = effective_ts.to_rfc3339() %}
-      <time datetime="{{ age_iso }}" data-time-format="tooltip" title="{{ age_iso }}">{{ self::format_relative_time(&effective_ts) }}</time>
+      {% include "partials/entry_meta.html" %}
     </div>
   </div>
 
@@ -65,33 +38,8 @@
     >{% if let Some(f) = fb %}{% if f.ok %}Sent ✓{% else %}Failed{% endif %}{% else %}→ {{ t.name }}{% endif %}</button>
     {% endfor %}
 
-    {% if let Some(details_url) = &item.entry_url %}
-    <a
-      href="{{ details_url }}"
-      class="btn btn-sm"
-      data-original-link="true"
-      target="_blank"
-      rel="noopener noreferrer"
-      title="Open original article / release page"
-    >Original ↗</a>
-    {% endif %}
-
-    {% if let Some(download_url) = &item.download_url %}
-    <a
-      href="{{ download_url }}"
-      class="btn btn-sm"
-      data-action="copy-link"
-      data-copy-url="{{ download_url }}"
-      title="Left-click to copy {{ kind_slug|upper }} URL, or right-click as a link"
-    >Copy Link</a>
-    <a
-      href="{{ download_url }}"
-      class="btn btn-sm"
-      target="_blank"
-      rel="noopener noreferrer"
-      title="Open {{ kind_slug|upper }} link directly"
-    >{{ self::open_label(&item.payload_kind) }} ↗</a>
-    {% endif %}
+    {% let primary_original = false %}
+    {% include "partials/entry_external_links.html" %}
 
     <button
       type="button"

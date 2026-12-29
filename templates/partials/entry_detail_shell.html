@@ -1,10 +1,9 @@
 <div id="entry-detail-shell">
-  {% let kind_slug = entry.payload_kind.as_str() %}
   <div class="toolbar">
     <div class="cluster">
       <a href="/" class="btn btn-sm">← Back to Unread</a>
-      <a href="/?status=all&amp;watchlist_id={{ entry.watchlist_id }}" class="btn btn-sm">
-        {{ entry.watchlist_title }}
+      <a href="/?status=all&amp;watchlist_id={{ entry.watchlist.id }}" class="btn btn-sm">
+        {{ entry.watchlist.title }}
       </a>
     </div>
     <div class="entry-actions entry-detail-actions" data-entry-id="{{ entry.id }}">
@@ -24,30 +23,9 @@
       >{% if let Some(f) = fb %}{% if f.ok %}Sent ✓{% else %}Failed{% endif %}{% else %}→ {{ t.name }}{% endif %}</button>
       {% endfor %}
 
-      {% if let Some(details_url) = &entry.entry_url %}
-      <a
-        href="{{ details_url }}"
-        class="btn btn-sm btn-primary"
-        target="_blank"
-        rel="noopener noreferrer"
-      >Original ↗</a>
-      {% endif %}
-
-      {% if let Some(download_url) = &entry.download_url %}
-      <a
-        href="{{ download_url }}"
-        class="btn btn-sm"
-        data-action="copy-link"
-        data-copy-url="{{ download_url }}"
-        title="Left-click to copy {{ kind_slug|upper }} URL, or right-click as a link"
-      >Copy Link</a>
-      <a
-        href="{{ download_url }}"
-        class="btn btn-sm"
-        target="_blank"
-        rel="noopener noreferrer"
-      >{{ self::open_label(&entry.payload_kind) }} ↗</a>
-      {% endif %}
+      {% let item = &entry %}
+      {% let primary_original = true %}
+      {% include "partials/entry_external_links.html" %}
 
       <button
         type="button"
@@ -81,23 +59,9 @@
     </h1>
 
     <div class="entry-meta mt-2">
-      <span class="badge badge-{{ kind_slug }}">{{ kind_slug|upper }}</span>
-      <a href="/?status=all&amp;watchlist_id={{ entry.watchlist_id }}" class="badge badge-watchlist">
-        {{ entry.watchlist_title }}
-      </a>
-      {% if let Some(tag) = &entry.watchlist_tag %}
-      <a href="/?status=all&amp;tag={{ tag }}" class="badge badge-tag">#{{ tag }}</a>
-      {% endif %}
-      {% if let Some(size_label) = self::format_size(&entry.size_bytes) %}
-      <span class="meta-mono">{{ size_label }}</span>
-      {% endif %}
-      {% if let Some(swarm_label) = self::format_swarm(&entry.seeders, &entry.peers) %}
-      <span class="meta-mono swarm-good">{{ swarm_label }}</span>
-      {% endif %}
-      {% if let Some(category) = &entry.category %}
-      <span>{{ category }}</span>
-      {% endif %}
-      <span>{{ self::format_relative_time(&entry.effective_time()) }}</span>
+      {% let item = &entry %}
+      {% let status_param = "all" %}
+      {% include "partials/entry_meta.html" %}
     </div>
 
     <dl class="detail-kv">

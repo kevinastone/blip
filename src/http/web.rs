@@ -1,5 +1,6 @@
 use askama::Template;
 use axum::Router;
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::header::HeaderName;
 use axum::http::{StatusCode, header};
@@ -11,8 +12,9 @@ use serde::Deserialize;
 use crate::config::ReconcileMode;
 use crate::dispatch::TargetSummary;
 use crate::domain::{
-    BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntrySortOrder,
-    EntryStatusFilter, NewEntry, PayloadKind, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    BulkMarkReadInput, EntriesQuery, Entry, EntryContent, EntryCounts, EntryFilter, EntryListPage,
+    EntryScope, EntrySortOrder, EntryStatusFilter, PayloadKind, PollInterval, SecretFeedUrl,
+    UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec, clean_opt_str,
 };
 use crate::error::{AppError, AppResult};
 use crate::service::AppService;
@@ -112,44 +114,11 @@ impl<T: Template> IntoResponse for HtmlTemplate<T> {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct EntriesPageQuery {
-    status: Option<String>,
-    starred: Option<String>,
-    watchlist_id: Option<String>,
-    tag: Option<String>,
-    q: Option<String>,
-    sort: Option<String>,
-    limit: Option<String>,
-    offset: Option<String>,
-}
-
-#[derive(Template)]
-#[template(path = "entries.html")]
-struct EntriesTemplate {
-    page_title: String,
+/// Shared navigation & layout header state across all full SSR pages (`layout.html`).
+struct PageChrome {
+    title: String,
     active_nav: &'static str,
     counts: EntryCounts,
-    status_param: &'static str,
-    starred_only: bool,
-    query_val: String,
-    selected_watchlist_id: i64,
-    selected_tag: String,
-    selected_sort: &'static str,
-    has_active_filters: bool,
-    watchlists: Vec<Watchlist>,
-    tags: Vec<String>,
-    entries: Vec<Entry>,
-    targets: Vec<TargetSummary>,
-    max_visible_id: i64,
-    has_unread_in_view: bool,
-    total_matching: u64,
-    has_prev: bool,
-    has_next: bool,
-    prev_url: String,
-    next_url: String,
-    unread_url: String,
-    all_url: String,
 }
 
 struct DispatchFeedback {
@@ -158,7 +127,69 @@ struct DispatchFeedback {
     message: String,
 }
 
+#[derive(Template)]
+#[template(path = "entries.html")]
+struct EntriesTemplate {
+    chrome: PageChrome,
+    filter: EntryFilter,
+    default_sort: EntrySortOrder,
+    page: EntryListPage,
+    watchlists: Vec<Watchlist>,
+    tags: Vec<String>,
+    targets: Vec<TargetSummary>,
+}
+
 impl EntriesTemplate {
+    fn status_param(&self) -> &'static str {
+        self.filter.status.as_str()
+    }
+
+    fn selected_sort(&self) -> &'static str {
+        self.filter.sort.as_str()
+    }
+
+    fn query_val(&self) -> &str {
+        self.filter.scope.q.as_deref().unwrap_or("")
+    }
+
+    fn is_watchlist_selected(&self, id: &i64) -> bool {
+        self.filter.scope.watchlist_id == Some(*id)
+    }
+
+    fn is_tag_selected(&self, tag: &str) -> bool {
+        self.filter.scope.tag.as_deref() == Some(tag)
+    }
+
+    fn has_active_filters(&self) -> bool {
+        self.filter.has_active_filters(self.default_sort)
+    }
+
+    fn max_visible_id(&self) -> Option<i64> {
+        self.page.entries.iter().map(|e| e.id).max()
+    }
+
+    fn has_unread_in_view(&self) -> bool {
+        self.page.entries.iter().any(|e| !e.is_read)
+    }
+
+    fn unread_url(&self) -> String {
+        self.filter
+            .to_status_url(EntryStatusFilter::Unread, self.default_sort)
+    }
+
+    fn all_url(&self) -> String {
+        self.filter
+            .to_status_url(EntryStatusFilter::All, self.default_sort)
+    }
+
+    fn prev_url(&self) -> String {
+        self.filter.to_page_url(self.page.pagination.prev_offset())
+    }
+
+    fn next_url(&self) -> String {
+        self.filter.to_page_url(self.page.pagination.next_offset())
+    }
+
     fn targets_for<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a TargetSummary> {
         self.targets.iter().filter(move |t| t.matches_entry(entry))
     }
@@ -171,9 +202,7 @@ impl EntriesTemplate {
 #[derive(Template)]
 #[template(path = "entry.html")]
 struct EntryDetailTemplate {
-    page_title: String,
-    active_nav: &'static str,
-    counts: EntryCounts,
+    chrome: PageChrome,
     entry: Entry,
     targets: Vec<TargetSummary>,
 }
@@ -191,7 +220,6 @@ async fn entry_detail_page(
     let entry = svc.get_entry(id).await?;
     let counts = svc.entry_counts().await?;
     let targets = svc.matching_targets_for_entry(&entry);
-    let page_title = entry.title.clone();
     let active_nav = if entry.is_starred {
         "starred"
     } else if !entry.is_read {
@@ -201,9 +229,11 @@ async fn entry_detail_page(
     };
 
     Ok(HtmlTemplate(EntryDetailTemplate {
-        page_title,
-        active_nav,
-        counts,
+        chrome: PageChrome {
+            title: entry.title.clone(),
+            active_nav,
+            counts,
+        },
         entry,
         targets,
     }))
@@ -211,49 +241,10 @@ async fn entry_detail_page(
 
 async fn entries_page(
     State(svc): State<AppService>,
-    Query(q): Query<EntriesPageQuery>,
+    Query(query): Query<EntriesQuery>,
 ) -> AppResult<impl IntoResponse> {
-    let starred_only = matches!(q.starred.as_deref(), Some("true" | "1"));
-    let status = if starred_only && q.status.is_none() {
-        EntryStatusFilter::All
-    } else {
-        EntryStatusFilter::from_param(q.status.as_deref())
-    };
-    let watchlist_id = q
-        .watchlist_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|s| s.parse::<i64>().ok());
-    let tag = q
-        .tag
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let query = q.q.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let default_sort = svc.config().ui.default_sort;
-    let sort = EntrySortOrder::from_param(q.sort.as_deref(), default_sort);
-    let limit = q
-        .limit
-        .as_deref()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(100)
-        .clamp(1, 500);
-    let offset = q
-        .offset
-        .as_deref()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-
-    let filter = EntryFilter {
-        status,
-        starred_only,
-        watchlist_id,
-        tag: tag.clone(),
-        query: query.clone(),
-        sort,
-        limit,
-        offset,
-    };
+    let filter = query.into_filter(default_sort);
 
     let page = svc.list_entries(&filter).await?;
     let watchlists = svc.list_watchlists().await?;
@@ -267,131 +258,75 @@ async fn entries_page(
         .collect();
     let targets = svc.list_targets();
 
-    let max_visible_id = page.entries.iter().map(|e| e.id).max().unwrap_or(0);
-    let has_unread_in_view = page.entries.iter().any(|e| !e.is_read);
-
-    let active_nav = if starred_only {
+    let active_nav = if filter.starred_only {
         "starred"
     } else {
-        match status {
+        match filter.status {
             EntryStatusFilter::Unread => "unread",
             EntryStatusFilter::All | EntryStatusFilter::Read => "all",
         }
     };
 
-    let page_title = match active_nav {
+    let title = match active_nav {
         "starred" => "Starred Releases".to_string(),
         "all" => "All Releases".to_string(),
         _ => format!("Unread ({})", page.counts.unread),
     };
 
-    let has_prev = offset > 0;
-    let has_next = offset.saturating_add(limit) < page.total_matching;
-    let prev_offset = offset.saturating_sub(limit);
-    let next_offset = offset.saturating_add(limit);
-
-    let prev_url = build_entries_url(&filter, prev_offset);
-    let next_url = build_entries_url(&filter, next_offset);
-    let unread_url = build_status_toggle_url(&filter, EntryStatusFilter::Unread, default_sort);
-    let all_url = build_status_toggle_url(&filter, EntryStatusFilter::All, default_sort);
-
-    let has_active_filters = watchlist_id.is_some()
-        || tag.is_some()
-        || query.is_some()
-        || starred_only
-        || sort != default_sort;
-
     Ok(HtmlTemplate(EntriesTemplate {
-        page_title,
-        active_nav,
-        counts: page.counts,
-        status_param: status.as_str(),
-        starred_only,
-        query_val: query.unwrap_or_default(),
-        selected_watchlist_id: watchlist_id.unwrap_or(0),
-        selected_tag: tag.unwrap_or_default(),
-        selected_sort: sort.as_str(),
-        has_active_filters,
+        chrome: PageChrome {
+            title,
+            active_nav,
+            counts: page.counts,
+        },
+        filter,
+        default_sort,
+        page,
         watchlists,
         tags,
-        entries: page.entries,
         targets,
-        max_visible_id,
-        has_unread_in_view,
-        total_matching: page.total_matching,
-        has_prev,
-        has_next,
-        prev_url,
-        next_url,
-        unread_url,
-        all_url,
     }))
 }
 
-fn build_status_toggle_url(
-    filter: &EntryFilter,
-    target_status: EntryStatusFilter,
-    default_sort: EntrySortOrder,
-) -> String {
-    let mut ser = url::form_urlencoded::Serializer::new(String::new());
-    ser.append_pair("status", target_status.as_str());
-    if filter.starred_only {
-        ser.append_pair("starred", "true");
-    }
-    if let Some(wl_id) = filter.watchlist_id {
-        ser.append_pair("watchlist_id", &wl_id.to_string());
-    }
-    if let Some(ref t) = filter.tag {
-        ser.append_pair("tag", t);
-    }
-    if let Some(ref q) = filter.query {
-        ser.append_pair("q", q);
-    }
-    if filter.sort != default_sort {
-        ser.append_pair("sort", filter.sort.as_str());
-    }
-    format!("/?{}", ser.finish())
+/// Shared view state for `partials/watchlists_card.html` across full page and htmx OOB partial renders.
+struct WatchlistsCard {
+    watchlists: Vec<Watchlist>,
+    reconcile_mode: ReconcileMode,
+    default_poll_interval: PollInterval,
+    edit_error: Option<(i64, String)>,
 }
 
-fn build_entries_url(filter: &EntryFilter, offset: u64) -> String {
-    let mut ser = url::form_urlencoded::Serializer::new(String::new());
-    ser.append_pair("status", filter.status.as_str());
-    if filter.starred_only {
-        ser.append_pair("starred", "true");
+impl WatchlistsCard {
+    fn strict_mode(&self) -> bool {
+        self.reconcile_mode == ReconcileMode::Strict
     }
-    if let Some(wl_id) = filter.watchlist_id {
-        ser.append_pair("watchlist_id", &wl_id.to_string());
+
+    fn edit_error_for(&self, watchlist_id: &i64) -> Option<&str> {
+        self.edit_error
+            .as_ref()
+            .filter(|(id, _)| id == watchlist_id)
+            .map(|(_, msg)| msg.as_str())
     }
-    if let Some(ref t) = filter.tag {
-        ser.append_pair("tag", t);
-    }
-    if let Some(ref q) = filter.query {
-        ser.append_pair("q", q);
-    }
-    ser.append_pair("sort", filter.sort.as_str());
-    ser.append_pair("limit", &filter.limit.to_string());
-    ser.append_pair("offset", &offset.to_string());
-    format!("/?{}", ser.finish())
 }
 
 #[derive(Template)]
 #[template(path = "watchlists.html")]
 struct WatchlistsTemplate {
-    page_title: String,
-    active_nav: &'static str,
-    counts: EntryCounts,
-    watchlists: Vec<Watchlist>,
-    reconcile_mode: &'static str,
-    strict_mode: bool,
-    default_poll_interval_secs: i32,
-    default_interval_human: String,
+    chrome: PageChrome,
+    card: WatchlistsCard,
     database_backend: &'static str,
     error_banner: String,
 }
 
 impl WatchlistsTemplate {
-    fn edit_error_for(&self, _watchlist_id: &i64) -> Option<&str> {
-        None
+    fn default_interval_human(&self) -> String {
+        let secs = self.card.default_poll_interval.as_secs();
+        let short = format_interval_secs(secs);
+        if secs % 60 == 0 {
+            format!("{short} ({secs}s)")
+        } else {
+            short
+        }
     }
 }
 
@@ -406,72 +341,40 @@ async fn watchlists_page(
 ) -> AppResult<impl IntoResponse> {
     let counts = svc.entry_counts().await?;
     let watchlists = svc.list_watchlists().await?;
-
     let cfg = svc.config();
-    let def_secs = cfg.polling.default_interval_secs;
-    let short = format_interval_secs(def_secs);
-    let default_interval_human = if def_secs % 60 == 0 {
-        format!("{short} ({def_secs}s)")
-    } else {
-        short
-    };
 
     Ok(HtmlTemplate(WatchlistsTemplate {
-        page_title: "Watchlists".to_string(),
-        active_nav: "watchlists",
-        counts,
-        watchlists,
-        reconcile_mode: cfg.reconcile.mode.as_str(),
-        strict_mode: cfg.reconcile.mode == ReconcileMode::Strict,
-        default_poll_interval_secs: def_secs,
-        default_interval_human,
+        chrome: PageChrome {
+            title: "Watchlists".to_string(),
+            active_nav: "watchlists",
+            counts,
+        },
+        card: WatchlistsCard {
+            watchlists,
+            reconcile_mode: cfg.reconcile.mode,
+            default_poll_interval: cfg.polling.default_interval_secs,
+            edit_error: None,
+        },
         database_backend: svc.backend_name(),
         error_banner: q.error.unwrap_or_default(),
     }))
 }
 
-#[derive(Debug, Deserialize)]
-struct AddWatchlistForm {
-    feed_url: String,
-    title: Option<String>,
-    tag: Option<String>,
-    poll_interval_secs: Option<String>,
-}
-
 async fn create_watchlist_form(
     State(svc): State<AppService>,
-    Form(form): Form<AddWatchlistForm>,
-) -> AppResult<Redirect> {
-    let poll_interval_secs = match form
-        .poll_interval_secs
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(raw) => Some(
-            raw.parse::<i32>()
-                .map_err(|_| AppError::Validation("invalid poll interval number".to_string()))?,
-        ),
-        None => None,
+    form_res: Result<Form<WatchlistSpec>, FormRejection>,
+) -> Redirect {
+    let outcome = match form_res {
+        Ok(Form(spec)) => svc.create_watchlist(spec).await.map(|_| ()),
+        Err(rejection) => Err(AppError::Validation(rejection.body_text())),
     };
 
-    let res = svc
-        .create_watchlist(CreateWatchlistInput {
-            feed_url: form.feed_url,
-            title: form.title,
-            site_url: None,
-            tag: form.tag,
-            poll_interval_secs,
-            enabled: Some(true),
-        })
-        .await;
-
-    match res {
-        Ok(_) => Ok(Redirect::to("/watchlists")),
+    match outcome {
+        Ok(()) => Redirect::to("/watchlists"),
         Err(err) => {
             let encoded: String =
                 url::form_urlencoded::byte_serialize(err.to_string().as_bytes()).collect();
-            Ok(Redirect::to(&format!("/watchlists?error={encoded}")))
+            Redirect::to(&format!("/watchlists?error={encoded}"))
         }
     }
 }
@@ -482,7 +385,7 @@ async fn create_watchlist_form(
 #[template(path = "partials/entry_row_oob.html")]
 struct EntryRowPartialTemplate {
     item: Entry,
-    status_param: String,
+    status_param: &'static str,
     targets: Vec<TargetSummary>,
     counts: EntryCounts,
     dispatch_feedback: Option<DispatchFeedback>,
@@ -520,27 +423,15 @@ impl EntryDetailPartialTemplate {
 #[derive(Template)]
 #[template(path = "partials/watchlists_card_oob.html")]
 struct WatchlistsCardPartialTemplate {
-    watchlists: Vec<Watchlist>,
-    strict_mode: bool,
-    default_poll_interval_secs: i32,
+    card: WatchlistsCard,
     counts: EntryCounts,
-    edit_error: Option<(i64, String)>,
-}
-
-impl WatchlistsCardPartialTemplate {
-    fn edit_error_for(&self, watchlist_id: &i64) -> Option<&str> {
-        self.edit_error
-            .as_ref()
-            .filter(|(id, _)| id == watchlist_id)
-            .map(|(_, msg)| msg.as_str())
-    }
 }
 
 #[derive(Template)]
 #[template(path = "partials/feed_preview.html")]
 struct FeedPreviewPartialTemplate {
     feed_title: String,
-    entries: Vec<NewEntry>,
+    entries: Vec<EntryContent>,
     error: Option<String>,
 }
 
@@ -562,7 +453,28 @@ struct MarkReadForm {
     before_id: Option<String>,
     watchlist_id: Option<String>,
     tag: Option<String>,
-    query: Option<String>,
+    #[serde(alias = "query")]
+    q: Option<String>,
+}
+
+impl From<MarkReadForm> for BulkMarkReadInput {
+    fn from(form: MarkReadForm) -> Self {
+        Self {
+            entry_ids: None,
+            before_id: form
+                .before_id
+                .as_deref()
+                .and_then(|s| s.trim().parse::<i64>().ok()),
+            scope: EntryScope {
+                watchlist_id: form
+                    .watchlist_id
+                    .as_deref()
+                    .and_then(|s| s.trim().parse::<i64>().ok()),
+                tag: clean_opt_str(form.tag.as_deref()),
+                q: clean_opt_str(form.q.as_deref()),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -570,12 +482,42 @@ struct EditWatchlistForm {
     title: String,
     tag: Option<String>,
     poll_interval_secs: Option<String>,
-    feed_url: Option<String>,
+    url: Option<String>,
+}
+
+impl EditWatchlistForm {
+    fn into_update_input(self) -> Result<UpdateWatchlistInput, String> {
+        let title =
+            clean_opt_str(Some(&self.title)).ok_or_else(|| "title cannot be empty".to_string())?;
+
+        let poll_interval_secs = match clean_opt_str(self.poll_interval_secs.as_deref()) {
+            Some(raw) => {
+                let secs = raw
+                    .parse::<i32>()
+                    .map_err(|_| "invalid poll interval number".to_string())?;
+                Some(Some(PollInterval::try_new(secs)?))
+            }
+            None => Some(None),
+        };
+
+        let url = match clean_opt_str(self.url.as_deref()) {
+            Some(raw) => Some(SecretFeedUrl::parse(&raw)?),
+            None => None,
+        };
+
+        Ok(UpdateWatchlistInput {
+            title: Some(title),
+            url,
+            tag: Some(clean_opt_str(self.tag.as_deref())),
+            poll_interval_secs,
+            enabled: None,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
 struct PreviewFeedForm {
-    feed_url: Option<String>,
+    url: Option<String>,
 }
 
 fn render_entry_partial(
@@ -597,7 +539,7 @@ fn render_entry_partial(
         .into_response()
     } else {
         let targets = svc.list_targets();
-        let status_param = EntryStatusFilter::from_param(status).as_str().to_string();
+        let status_param = EntryStatusFilter::from_param(status).as_str();
         HtmlTemplate(EntryRowPartialTemplate {
             item: entry,
             status_param,
@@ -617,11 +559,13 @@ async fn render_watchlists_card_partial(
     let counts = svc.entry_counts().await?;
     let cfg = svc.config();
     Ok(HtmlTemplate(WatchlistsCardPartialTemplate {
-        watchlists,
-        strict_mode: cfg.reconcile.mode == ReconcileMode::Strict,
-        default_poll_interval_secs: cfg.polling.default_interval_secs,
+        card: WatchlistsCard {
+            watchlists,
+            reconcile_mode: cfg.reconcile.mode,
+            default_poll_interval: cfg.polling.default_interval_secs,
+            edit_error,
+        },
         counts,
-        edit_error,
     })
     .into_response())
 }
@@ -719,25 +663,7 @@ async fn partial_mark_read(
     State(svc): State<AppService>,
     Form(form): Form<MarkReadForm>,
 ) -> AppResult<Response> {
-    let input = BulkMarkReadInput {
-        entry_ids: None,
-        before_id: form
-            .before_id
-            .as_deref()
-            .and_then(|s| s.trim().parse::<i64>().ok()),
-        watchlist_id: form
-            .watchlist_id
-            .as_deref()
-            .and_then(|s| s.trim().parse::<i64>().ok()),
-        tag: form
-            .tag
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
-        query: form
-            .query
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty()),
-    };
+    let input = BulkMarkReadInput::from(form);
     svc.bulk_mark_read(&input).await?;
     Ok((
         [(HeaderName::from_static("hx-refresh"), "true")],
@@ -782,46 +708,9 @@ async fn partial_edit_watchlist(
     Path(id): Path<i64>,
     Form(form): Form<EditWatchlistForm>,
 ) -> AppResult<Response> {
-    let poll_interval_secs = match form
-        .poll_interval_secs
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(raw) => match raw.parse::<i32>() {
-            Ok(secs) => Some(Some(secs)),
-            Err(_) => {
-                return render_watchlists_card_partial(
-                    &svc,
-                    Some((id, "invalid poll interval number".to_string())),
-                )
-                .await;
-            }
-        },
-        None => Some(None),
-    };
-
-    let tag = Some(
-        form.tag
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned),
-    );
-    let feed_url = form
-        .feed_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
-
-    let input = UpdateWatchlistInput {
-        title: Some(form.title.trim().to_string()),
-        feed_url,
-        site_url: None,
-        tag,
-        poll_interval_secs,
-        enabled: None,
+    let input = match form.into_update_input() {
+        Ok(input) => input,
+        Err(msg) => return render_watchlists_card_partial(&svc, Some((id, msg))).await,
     };
 
     match svc.update_watchlist(id, input).await {
@@ -842,17 +731,15 @@ async fn partial_preview_feed(
     State(svc): State<AppService>,
     Form(form): Form<PreviewFeedForm>,
 ) -> impl IntoResponse {
-    let feed_url = form.feed_url.unwrap_or_default();
-    let trimmed = feed_url.trim();
-    if trimmed.is_empty() {
+    let Some(trimmed) = clean_opt_str(form.url.as_deref()) else {
         return HtmlTemplate(FeedPreviewPartialTemplate {
             feed_title: String::new(),
             entries: Vec::new(),
             error: Some("Enter a feed URL to preview.".to_string()),
         });
-    }
+    };
 
-    match svc.preview_feed(trimmed).await {
+    match svc.preview_feed(&trimmed).await {
         Ok(mut parsed) => {
             parsed.entries.truncate(8);
             HtmlTemplate(FeedPreviewPartialTemplate {
@@ -949,7 +836,8 @@ fn watchlist_interval_label(wl: &Watchlist) -> String {
 }
 
 fn watchlist_last_polled_label(wl: &Watchlist) -> String {
-    wl.last_polled_at
+    wl.poll
+        .last_polled_at
         .as_ref()
         .map(format_relative_time)
         .unwrap_or_else(|| "never".to_string())

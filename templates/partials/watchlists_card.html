@@ -1,6 +1,7 @@
+{% let strict_mode = card.strict_mode() %}
 <section class="card" id="watchlists-table-card">
-  <h2 class="card-title">Configured Watchlists ({{ watchlists.len() }})</h2>
-  {% if watchlists.is_empty() %}
+  <h2 class="card-title">Configured Watchlists ({{ card.watchlists.len() }})</h2>
+  {% if card.watchlists.is_empty() %}
   <div class="empty-state empty-state-compact">
     No watchlists configured yet. Declare <code>watchlists:</code> in <code>blip.yaml</code> or add one above.
   </div>
@@ -18,7 +19,7 @@
         </tr>
       </thead>
       <tbody>
-        {% for wl in watchlists %}
+        {% for wl in card.watchlists %}
         <tr>
           <td>
             <div class="cluster-sm">
@@ -34,19 +35,19 @@
               {% endif %}
             </div>
           </td>
-          <td class="url-cell" title="{{ wl.feed_url }}">{{ wl.feed_url }}</td>
+          <td class="url-cell" title="{{ wl.url }}">{{ wl.url }}</td>
           <td class="meta-mono">{{ self::watchlist_interval_label(wl) }}</td>
           <td>
             <div>{{ self::watchlist_last_polled_label(wl) }}</div>
-            {% if let Some(last_error) = &wl.last_error %}
+            {% if let Some(last_error) = &wl.poll.last_error %}
             <div class="status-err" title="{{ last_error }}">⚠ {{ last_error }}</div>
-            {% else if wl.last_polled_at.is_some() %}
+            {% else if wl.poll.last_polled_at.is_some() %}
             <div class="status-ok text-xs">Healthy</div>
             {% endif %}
           </td>
           <td class="meta-mono">
-            <a href="/?status=unread&amp;watchlist_id={{ wl.id }}">{{ wl.unread_count }}</a>
-            <span class="text-dim">/ {{ wl.total_count }}</span>
+            <a href="/?status=unread&amp;watchlist_id={{ wl.id }}">{{ wl.counts.unread }}</a>
+            <span class="text-dim">/ {{ wl.counts.total }}</span>
           </td>
           <td>
             <div class="cluster-sm">
@@ -89,7 +90,7 @@
           </td>
         </tr>
         {% if !strict_mode && !wl.managed_by_config %}
-        {% let row_err = self.edit_error_for(wl.id) %}
+        {% let row_err = card.edit_error_for(wl.id) %}
         <tr class="edit-row" data-edit-row-for="{{ wl.id }}" {% if row_err.is_none() %}hidden{% endif %}>
           <td colspan="6">
             <form
@@ -110,11 +111,11 @@
                 </div>
                 <div class="form-field">
                   <label for="edit-interval-{{ wl.id }}">Poll Override (secs)</label>
-                  <input type="number" id="edit-interval-{{ wl.id }}" name="poll_interval_secs" min="30" value="{% if let Some(p) = wl.poll_interval_secs %}{{ p.as_secs() }}{% endif %}" placeholder="Inherit ({{ default_poll_interval_secs }}s)">
+                  <input type="number" id="edit-interval-{{ wl.id }}" name="poll_interval_secs" min="30" value="{% if let Some(p) = wl.poll_interval_secs %}{{ p.as_secs() }}{% endif %}" placeholder="Inherit ({{ card.default_poll_interval.as_secs() }}s)">
                 </div>
                 <div class="form-field">
                   <label for="edit-url-{{ wl.id }}">Replace Feed URL (optional)</label>
-                  <input type="url" id="edit-url-{{ wl.id }}" name="feed_url" value="" placeholder="Leave blank to keep current URL">
+                  <input type="url" id="edit-url-{{ wl.id }}" name="url" value="" placeholder="Leave blank to keep current URL">
                 </div>
               </div>
               <div class="form-actions">

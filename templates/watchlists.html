@@ -1,13 +1,14 @@
 {% extends "layout.html" %}
 
 {% block content %}
+{% let strict_mode = card.strict_mode() %}
 <div class="banner">
   <div>
     <strong>Declarative Reconcile Mode:</strong>
-    <span class="meta-mono">{{ reconcile_mode }}</span>
+    <span class="meta-mono">{{ card.reconcile_mode.as_str() }}</span>
     &nbsp;·&nbsp;
     <strong>Default Poll Interval:</strong>
-    <span class="meta-mono">{{ default_interval_human }}</span>
+    <span class="meta-mono">{{ self.default_interval_human() }}</span>
     &nbsp;·&nbsp;
     <strong>Backend:</strong>
     <span class="meta-mono">{{ database_backend }}</span>
@@ -29,8 +30,8 @@
   <form method="post" action="/watchlists">
     <div class="form-grid">
       <div class="form-field">
-        <label for="add-feed-url">Feed URL (RSS / Atom / Torznab / Newznab)</label>
-        <input type="url" id="add-feed-url" name="feed_url" required placeholder="https://knaben.org/rss/... or https://indexer/api?t=search&amp;apikey=...">
+        <label for="add-url">Feed URL (RSS / Atom / Torznab / Newznab)</label>
+        <input type="url" id="add-url" name="url" required placeholder="https://knaben.org/rss/... or https://indexer/api?t=search&amp;apikey=...">
       </div>
       <div class="form-field">
         <label for="add-title">Title (optional)</label>
@@ -42,7 +43,7 @@
       </div>
       <div class="form-field">
         <label for="add-interval">Poll Override (secs)</label>
-        <input type="number" id="add-interval" name="poll_interval_secs" min="30" placeholder="Inherit ({{ default_poll_interval_secs }}s)">
+        <input type="number" id="add-interval" name="poll_interval_secs" min="30" placeholder="Inherit ({{ card.default_poll_interval.as_secs() }}s)">
       </div>
     </div>
     <div class="form-actions">
@@ -51,7 +52,7 @@
         type="button"
         class="btn"
         hx-post="/partials/watchlists/preview"
-        hx-include="#add-feed-url"
+        hx-include="#add-url"
         hx-target="#feed-preview-result"
         hx-swap="innerHTML"
         hx-disabled-elt="this"

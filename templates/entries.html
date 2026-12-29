@@ -1,15 +1,18 @@
 {% extends "layout.html" %}
 
 {% block content %}
+{% let status_param = self.status_param() %}
+{% let selected_sort = self.selected_sort() %}
+{% let query_val = self.query_val() %}
 <div class="toolbar">
   <div class="segmented-toggle" role="group" aria-label="Read status filter">
-    <a href="{{ unread_url }}" class="seg-btn {% if status_param == "unread" %}active{% endif %}">Unread</a>
-    <a href="{{ all_url }}" class="seg-btn {% if status_param != "unread" %}active{% endif %}">All</a>
+    <a href="{{ self.unread_url() }}" class="seg-btn {% if status_param == "unread" %}active{% endif %}">Unread</a>
+    <a href="{{ self.all_url() }}" class="seg-btn {% if status_param != "unread" %}active{% endif %}">All</a>
   </div>
 
   <form class="filter-form" method="get" action="/">
     <input type="hidden" name="status" value="{{ status_param }}">
-    {% if starred_only %}
+    {% if filter.starred_only %}
     <input type="hidden" name="starred" value="true">
     {% endif %}
 
@@ -25,8 +28,8 @@
     <select name="watchlist_id" aria-label="Filter by watchlist" data-auto-submit="true">
       <option value="">All watchlists</option>
       {% for wl in watchlists %}
-      <option value="{{ wl.id }}" {% if selected_watchlist_id == wl.id %}selected{% endif %}>
-        {{ wl.title }} ({{ wl.unread_count }})
+      <option value="{{ wl.id }}" {% if self.is_watchlist_selected(wl.id) %}selected{% endif %}>
+        {{ wl.title }} ({{ wl.counts.unread }})
       </option>
       {% endfor %}
     </select>
@@ -35,7 +38,7 @@
     <select name="tag" aria-label="Filter by tag" data-auto-submit="true">
       <option value="">All tags</option>
       {% for t in tags %}
-      <option value="{{ t }}" {% if selected_tag == t.as_str() %}selected{% endif %}>{{ t }}</option>
+      <option value="{{ t }}" {% if self.is_tag_selected(t.as_str()) %}selected{% endif %}>{{ t }}</option>
       {% endfor %}
     </select>
     {% endif %}
@@ -48,33 +51,35 @@
     </select>
 
     <button type="submit" class="btn">Filter</button>
-    {% if has_active_filters %}
+    {% if self.has_active_filters() %}
     <a href="/?status={{ status_param }}" class="btn">Clear</a>
     {% endif %}
   </form>
 
-  {% if max_visible_id > 0 && has_unread_in_view %}
+  {% if let Some(max_id) = self.max_visible_id() %}
+  {% if self.has_unread_in_view() %}
   <form
     hx-post="/partials/entries/mark-read"
     hx-swap="none"
     hx-disabled-elt="find button"
   >
-    <input type="hidden" name="before_id" value="{{ max_visible_id }}">
-    {% if selected_watchlist_id > 0 %}
-    <input type="hidden" name="watchlist_id" value="{{ selected_watchlist_id }}">
+    <input type="hidden" name="before_id" value="{{ max_id }}">
+    {% if let Some(wl_id) = filter.scope.watchlist_id %}
+    <input type="hidden" name="watchlist_id" value="{{ wl_id }}">
     {% endif %}
-    {% if !selected_tag.is_empty() %}
-    <input type="hidden" name="tag" value="{{ selected_tag }}">
+    {% if let Some(tag) = &filter.scope.tag %}
+    <input type="hidden" name="tag" value="{{ tag }}">
     {% endif %}
-    {% if !query_val.is_empty() %}
-    <input type="hidden" name="query" value="{{ query_val }}">
+    {% if let Some(q) = &filter.scope.q %}
+    <input type="hidden" name="q" value="{{ q }}">
     {% endif %}
     <button type="submit" class="btn">✓ Mark Matching Read</button>
   </form>
   {% endif %}
+  {% endif %}
 </div>
 
-{% if entries.is_empty() %}
+{% if page.entries.is_empty() %}
 <div class="entry-list">
   <div class="empty-state">
     {% if watchlists.is_empty() %}
@@ -83,26 +88,26 @@
     {% else %}
       <p>No matching entries in this view.</p>
       {% if status_param == "unread" %}
-      <p><a href="{{ all_url }}" class="btn">Show all entries</a></p>
+      <p><a href="{{ self.all_url() }}" class="btn">Show all entries</a></p>
       {% endif %}
     {% endif %}
   </div>
 </div>
 {% else %}
 <div class="entry-list">
-  {% for item in entries %}
+  {% for item in page.entries %}
   {% include "partials/entry_row.html" %}
   {% endfor %}
 </div>
 
 <div class="pagination">
-  <span>Showing {{ entries.len() }} of {{ total_matching }} entries</span>
+  <span>Showing {{ page.entries.len() }} of {{ page.pagination.total_matching }} entries</span>
   <div class="cluster">
-    {% if has_prev %}
-    <a href="{{ prev_url }}" class="btn btn-sm">← Previous</a>
+    {% if page.pagination.has_prev() %}
+    <a href="{{ self.prev_url() }}" class="btn btn-sm">← Previous</a>
     {% endif %}
-    {% if has_next %}
-    <a href="{{ next_url }}" class="btn btn-sm">Next →</a>
+    {% if page.pagination.has_next() %}
+    <a href="{{ self.next_url() }}" class="btn btn-sm">Next →</a>
     {% endif %}
   </div>
 </div>

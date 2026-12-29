@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use crate::config::{AppConfig, ReconcileMode, TargetKind};
+use crate::config::{AppConfig, ReconcileMode};
 use crate::dispatch::{DispatchReceipt, Dispatcher, TargetSummary};
 use crate::domain::{
-    BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
-    HttpUrl, PollInterval, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    BulkMarkReadInput, Entry, EntryCounts, EntryFilter, EntryListPage, ParsedFeed,
+    UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
 };
 use crate::error::{AppError, AppResult};
-use crate::ingest::{FeedFetcher, ParsedFeed, PollerHandle};
+use crate::ingest::{FeedFetcher, PollerHandle};
 use crate::metrics::MetricsRegistry;
-use crate::storage::{NewWatchlistRow, Store};
+use crate::storage::Store;
 
 #[derive(Clone)]
 pub struct AppService {
@@ -73,55 +73,17 @@ impl AppService {
             .ok_or_else(|| AppError::NotFound(format!("watchlist {id} not found")))
     }
 
-    pub async fn preview_feed(&self, feed_url: &str) -> AppResult<ParsedFeed> {
-        self.fetcher.preview(feed_url).await
+    pub async fn preview_feed(&self, url: &str) -> AppResult<ParsedFeed> {
+        self.fetcher.preview(url).await
     }
 
-    pub async fn create_watchlist(&self, input: CreateWatchlistInput) -> AppResult<Watchlist> {
+    pub async fn create_watchlist(&self, spec: WatchlistSpec) -> AppResult<Watchlist> {
         self.ensure_mutable_watchlists()?;
 
-        let feed_url = SecretFeedUrl::parse(&input.feed_url).map_err(AppError::Validation)?;
-        let poll_interval_secs = match input.poll_interval_secs {
-            Some(secs) => Some(PollInterval::try_new(secs).map_err(AppError::Validation)?),
-            None => None,
-        };
-        let site_url = match input
-            .site_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => Some(HttpUrl::parse(raw).ok_or_else(|| {
-                AppError::Validation("site_url must start with http:// or https://".to_string())
-            })?),
-            None => None,
-        };
-
-        let title = input
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| feed_url.fallback_title());
-
-        let wl = self
-            .store
-            .create_watchlist(NewWatchlistRow {
-                title,
-                feed_url,
-                site_url,
-                tag: input.tag,
-                poll_interval_secs,
-                enabled: input.enabled.unwrap_or(true),
-                managed_by_config: false,
-            })
-            .await?;
-
+        let wl = self.store.create_watchlist(spec, false).await?;
         if wl.enabled {
             self.poller.trigger_now();
         }
-
         Ok(wl)
     }
 
@@ -229,11 +191,7 @@ impl AppService {
             .clone();
 
         let mut entry = self.get_entry(entry_id).await?;
-        let target_kind = match target.kind {
-            TargetKind::Sabnzbd => "sabnzbd",
-            TargetKind::Qbittorrent => "qbittorrent",
-            TargetKind::Webhook => "webhook",
-        };
+        let target_kind = target.kind().as_str();
         let message = match self.dispatcher.dispatch(&target, &entry).await {
             Ok(msg) => {
                 self.metrics.record_dispatch(&target.id, target_kind, true);
@@ -246,7 +204,7 @@ impl AppService {
         };
 
         let mut auto_marked_read = false;
-        if target.auto_mark_read && !entry.is_read {
+        if target.routing.auto_mark_read && !entry.is_read {
             entry = self
                 .store
                 .update_entry(

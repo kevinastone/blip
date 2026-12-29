@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"selfRequestsOnly":true}'>
-  <title>{{ page_title }} — blip</title>
+  <title>{{ chrome.title }} — blip</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/static/app.css">
 </head>
@@ -13,16 +13,16 @@
     <div class="topbar-inner">
       <nav class="nav-left" aria-label="Main navigation">
         <a href="/" class="brand"><span class="brand-dot"></span>blip</a>
-        <a href="/?status=unread" class="nav-link {% if active_nav == "unread" %}active{% endif %}">
-          Unread <span class="count-pill" id="nav-unread-count">{{ counts.unread }}</span>
+        <a href="/?status=unread" class="nav-link {% if chrome.active_nav == "unread" %}active{% endif %}">
+          Unread <span class="count-pill" id="nav-unread-count">{{ chrome.counts.unread }}</span>
         </a>
-        <a href="/?status=all&amp;starred=true" class="nav-link {% if active_nav == "starred" %}active{% endif %}">
-          Starred <span class="count-pill" id="nav-starred-count">{{ counts.starred }}</span>
+        <a href="/?status=all&amp;starred=true" class="nav-link {% if chrome.active_nav == "starred" %}active{% endif %}">
+          Starred <span class="count-pill" id="nav-starred-count">{{ chrome.counts.starred }}</span>
         </a>
-        <a href="/?status=all" class="nav-link {% if active_nav == "all" %}active{% endif %}">
+        <a href="/?status=all" class="nav-link {% if chrome.active_nav == "all" %}active{% endif %}">
           All
         </a>
-        <a href="/watchlists" class="nav-link {% if active_nav == "watchlists" %}active{% endif %}">
+        <a href="/watchlists" class="nav-link {% if chrome.active_nav == "watchlists" %}active{% endif %}">
           Watchlists
         </a>
       </nav>
