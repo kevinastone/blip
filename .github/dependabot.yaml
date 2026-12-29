@@ -28,6 +28,12 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # Wait for stable TypeScript 7 / tsgo support in svelte-check & LSP:
+      # https://github.com/sveltejs/language-tools/issues/2733
+      - dependency-name: typescript
+        versions:
+          - ">=7.0.0"
 
   - package-ecosystem: docker
     directory: /
