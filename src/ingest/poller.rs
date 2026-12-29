@@ -79,14 +79,14 @@ async fn run_poller_loop(
     wake: Arc<Notify>,
     metrics: MetricsRegistry,
 ) {
-    let semaphore = Arc::new(Semaphore::new(cfg.concurrency));
-    let mut ticker = tokio::time::interval(Duration::from_secs(cfg.tick_secs));
+    let semaphore = Arc::new(Semaphore::new(cfg.concurrency.into_inner()));
+    let mut ticker = tokio::time::interval(Duration::from_secs(cfg.tick_secs.into_inner()));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     tracing::info!(
         default_interval_secs = cfg.default_interval_secs.as_secs(),
-        tick_secs = cfg.tick_secs,
-        concurrency = cfg.concurrency,
+        tick_secs = cfg.tick_secs.into_inner(),
+        concurrency = cfg.concurrency.into_inner(),
         "started feed poller"
     );
 
@@ -120,7 +120,9 @@ pub async fn poll_due_batch_with_metrics(
     semaphore: &Arc<Semaphore>,
     metrics: Option<&MetricsRegistry>,
 ) -> anyhow::Result<usize> {
-    let batch_limit = (cfg.concurrency as u64).saturating_mul(4).max(8);
+    let batch_limit = (cfg.concurrency.into_inner() as u64)
+        .saturating_mul(4)
+        .max(8);
     let due = store.list_due_watchlists(Utc::now(), batch_limit).await?;
     if due.is_empty() {
         return Ok(0);
@@ -183,7 +185,7 @@ pub async fn poll_single_watchlist(
             let backoff_secs = compute_backoff_secs(
                 base_interval,
                 wl.consecutive_failures.saturating_add(1),
-                cfg.max_backoff_secs,
+                cfg.max_backoff_secs.into_inner(),
                 retry_hint,
             );
             tracing::warn!(
@@ -204,7 +206,7 @@ pub async fn poll_single_watchlist(
 
     let record = PollRecord {
         polled_at,
-        next_poll_at: polled_at + jittered_delta(next_delay_secs, cfg.jitter_ratio),
+        next_poll_at: polled_at + jittered_delta(next_delay_secs, cfg.jitter_ratio.into_inner()),
         outcome,
     };
     let kind = record.outcome.kind();
@@ -262,15 +264,14 @@ fn compute_backoff_secs(
 }
 
 async fn run_retention_loop(store: Store, cfg: RetentionConfig, metrics: MetricsRegistry) {
-    let mut ticker = tokio::time::interval(Duration::from_secs(cfg.sweep_interval_secs));
+    let mut ticker =
+        tokio::time::interval(Duration::from_secs(cfg.sweep_interval_secs.into_inner()));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         ticker.tick().await;
-        match store
-            .prune_excess_entries(cfg.max_entries_per_watchlist)
-            .await
-        {
+        let max_entries = cfg.max_entries_per_watchlist.into_inner();
+        match store.prune_excess_entries(max_entries).await {
             Ok(report) if report.entries_pruned > 0 || report.tombstones_pruned > 0 => {
                 if report.entries_pruned > 0 {
                     metrics.record_retention_pruned(report.entries_pruned);
@@ -278,7 +279,7 @@ async fn run_retention_loop(store: Store, cfg: RetentionConfig, metrics: Metrics
                 tracing::info!(
                     entries_pruned = report.entries_pruned,
                     tombstones_pruned = report.tombstones_pruned,
-                    max_entries_per_watchlist = cfg.max_entries_per_watchlist,
+                    max_entries_per_watchlist = max_entries,
                     "pruned excess watchlist entries and tombstones"
                 );
             }

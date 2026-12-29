@@ -164,7 +164,7 @@ async fn status(State(svc): State<AppService>) -> AppResult<Json<StatusResponse>
         },
         retention: RetentionStatus {
             enabled: cfg.retention.enabled,
-            max_entries_per_watchlist: cfg.retention.max_entries_per_watchlist,
+            max_entries_per_watchlist: cfg.retention.max_entries_per_watchlist.into_inner(),
         },
         watchlist_count: watchlists.len(),
         counts,

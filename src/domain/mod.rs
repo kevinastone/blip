@@ -1,5 +1,6 @@
 mod types;
 
+pub(crate) use types::deserialize_opt_trimmed;
 pub use types::{HttpUrl, PayloadUrl, PollInterval, SanitizedHtml, SecretFeedUrl, clean_opt_str};
 
 use std::ops::Deref;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use types::{
     deserialize_double_opt_trimmed, deserialize_double_option, deserialize_opt_bool_lenient,
     deserialize_opt_i64_lenient, deserialize_opt_non_empty_title, deserialize_opt_poll_interval,
-    deserialize_opt_trimmed, deserialize_opt_u64_lenient,
+    deserialize_opt_u64_lenient,
 };
 
 fn default_true() -> bool {

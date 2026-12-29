@@ -6,16 +6,86 @@ use std::path::{Path, PathBuf};
 
 use figment::Figment;
 use figment::providers::{Env, Format, Json, Serialized, Toml};
+use nutype::nutype;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     Entry, EntrySortOrder, HttpUrl, PayloadKind, PollInterval, WatchlistSpec, clean_opt_str,
+    deserialize_opt_trimmed,
 };
 
 fn default_true() -> bool {
     true
 }
+
+#[nutype(
+    sanitize(trim),
+    validate(not_empty),
+    derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Hash,
+        Display,
+        AsRef,
+        Deref,
+        Into,
+        Serialize,
+        Deserialize,
+    )
+)]
+pub struct NonEmptyString(String);
+
+#[nutype(
+    validate(greater_or_equal = 1),
+    default = 15,
+    derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct TickSecs(u64);
+
+#[nutype(
+    validate(greater_or_equal = 1, less_or_equal = 64),
+    default = 4,
+    derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct PollConcurrency(usize);
+
+#[nutype(
+    validate(finite, greater_or_equal = 0.0, less_or_equal = 0.5),
+    default = 0.10,
+    derive(Debug, Clone, Copy, PartialEq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct JitterRatio(f64);
+
+#[nutype(
+    validate(greater_or_equal = 60),
+    default = 21_600,
+    derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct MaxBackoffSecs(i64);
+
+#[nutype(
+    validate(greater_or_equal = 2),
+    default = 25,
+    derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct HttpTimeoutSecs(u64);
+
+#[nutype(
+    validate(greater_or_equal = 1),
+    default = 1000,
+    derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct MaxEntriesPerWatchlist(usize);
+
+#[nutype(
+    validate(greater_or_equal = 60),
+    default = 3600,
+    derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, Into, Serialize, Deserialize)
+)]
+pub struct SweepIntervalSecs(u64);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -96,10 +166,10 @@ impl Default for DatabaseConfig {
 pub struct PollingConfig {
     pub enabled: bool,
     pub default_interval_secs: PollInterval,
-    pub tick_secs: u64,
-    pub concurrency: usize,
-    pub jitter_ratio: f64,
-    pub max_backoff_secs: i64,
+    pub tick_secs: TickSecs,
+    pub concurrency: PollConcurrency,
+    pub jitter_ratio: JitterRatio,
+    pub max_backoff_secs: MaxBackoffSecs,
 }
 
 impl Default for PollingConfig {
@@ -107,10 +177,10 @@ impl Default for PollingConfig {
         Self {
             enabled: true,
             default_interval_secs: PollInterval::DEFAULT,
-            tick_secs: 15,
-            concurrency: 4,
-            jitter_ratio: 0.10,
-            max_backoff_secs: 21_600,
+            tick_secs: TickSecs::default(),
+            concurrency: PollConcurrency::default(),
+            jitter_ratio: JitterRatio::default(),
+            max_backoff_secs: MaxBackoffSecs::default(),
         }
     }
 }
@@ -118,14 +188,14 @@ impl Default for PollingConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HttpClientConfig {
-    pub timeout_secs: u64,
+    pub timeout_secs: HttpTimeoutSecs,
     pub user_agent: String,
 }
 
 impl Default for HttpClientConfig {
     fn default() -> Self {
         Self {
-            timeout_secs: 25,
+            timeout_secs: HttpTimeoutSecs::default(),
             user_agent: format!(
                 "blip/{} (+https://github.com/kevinastone/blip)",
                 env!("CARGO_PKG_VERSION")
@@ -138,16 +208,16 @@ impl Default for HttpClientConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct RetentionConfig {
     pub enabled: bool,
-    pub max_entries_per_watchlist: usize,
-    pub sweep_interval_secs: u64,
+    pub max_entries_per_watchlist: MaxEntriesPerWatchlist,
+    pub sweep_interval_secs: SweepIntervalSecs,
 }
 
 impl Default for RetentionConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            max_entries_per_watchlist: 1000,
-            sweep_interval_secs: 3600,
+            max_entries_per_watchlist: MaxEntriesPerWatchlist::default(),
+            sweep_interval_secs: SweepIntervalSecs::default(),
         }
     }
 }
@@ -280,8 +350,8 @@ impl TargetRouting {
 #[serde(deny_unknown_fields)]
 pub struct SabnzbdTarget {
     pub url: HttpUrl,
-    pub api_key: String,
-    #[serde(default)]
+    pub api_key: NonEmptyString,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
     pub category: Option<String>,
     /// When true, blip downloads the `.nzb` bytes and uploads via `mode=addfile`.
     #[serde(default)]
@@ -307,7 +377,7 @@ pub struct QbittorrentTarget {
     pub url: HttpUrl,
     #[serde(default)]
     pub auth: Option<QbittorrentAuth>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
     pub category: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -347,9 +417,9 @@ impl TargetDriver {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclarativeTarget {
     /// Stable identifier used in API dispatch calls (e.g. "sabnzbd", "qbit-movies").
-    pub id: String,
+    pub id: NonEmptyString,
     /// Display label for UI action buttons (e.g. "SABnzbd", "qBittorrent").
-    pub name: String,
+    pub name: NonEmptyString,
     #[serde(flatten)]
     pub routing: TargetRouting,
     #[serde(flatten)]
@@ -425,48 +495,18 @@ impl AppConfig {
 
         expand_value_placeholders(&mut raw_tree)?;
 
-        let mut cfg: Self = serde_json::from_value(raw_tree)
+        let cfg: Self = serde_json::from_value(raw_tree)
             .map_err(|e| anyhow::anyhow!("configuration error: {e}"))?;
 
         cfg.validate()?;
         Ok(cfg)
     }
 
-    pub fn validate(&mut self) -> anyhow::Result<()> {
-        self.polling.tick_secs = self.polling.tick_secs.max(1);
-        self.polling.concurrency = self.polling.concurrency.clamp(1, 64);
-        self.polling.jitter_ratio = self.polling.jitter_ratio.clamp(0.0, 0.5);
-        self.polling.max_backoff_secs = self.polling.max_backoff_secs.max(60);
-        self.http.timeout_secs = self.http.timeout_secs.max(2);
-        self.retention.max_entries_per_watchlist = self.retention.max_entries_per_watchlist.max(1);
-        self.retention.sweep_interval_secs = self.retention.sweep_interval_secs.max(60);
-
+    pub fn validate(&self) -> anyhow::Result<()> {
         let mut seen_target_ids = HashSet::new();
-        for (idx, target) in self.targets.iter_mut().enumerate() {
-            target.id = target.id.trim().to_string();
-            target.name = target.name.trim().to_string();
-
-            if target.id.is_empty() {
-                anyhow::bail!("declarative targets[{idx}] id cannot be empty");
-            }
-            if !seen_target_ids.insert(target.id.clone()) {
+        for target in &self.targets {
+            if !seen_target_ids.insert(&target.id) {
                 anyhow::bail!("duplicate declarative target id '{}'", target.id);
-            }
-            if target.name.is_empty() {
-                anyhow::bail!("declarative targets[{idx}] name cannot be empty");
-            }
-
-            if let TargetDriver::Sabnzbd(ref mut sab) = target.driver {
-                sab.api_key = sab.api_key.trim().to_string();
-                if sab.api_key.is_empty() {
-                    anyhow::bail!(
-                        "declarative targets[{idx}] ('{}') sabnzbd.api_key cannot be empty",
-                        target.id
-                    );
-                }
-                sab.category = clean_opt_str(sab.category.as_deref());
-            } else if let TargetDriver::Qbittorrent(ref mut qbit) = target.driver {
-                qbit.category = clean_opt_str(qbit.category.as_deref());
             }
         }
         Ok(())

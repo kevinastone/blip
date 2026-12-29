@@ -219,8 +219,8 @@ impl AppService {
         }
 
         let receipt = DispatchReceipt {
-            target_id: target.id,
-            target_name: target.name,
+            target_id: target.id.into_inner(),
+            target_name: target.name.into_inner(),
             message,
             auto_marked_read,
         };

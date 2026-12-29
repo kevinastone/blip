@@ -8,7 +8,7 @@ use crate::domain::mask_sensitive_url;
 pub(crate) fn base_http_client(cfg: &HttpClientConfig) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(&cfg.user_agent)
-        .timeout(Duration::from_secs(cfg.timeout_secs))
+        .timeout(Duration::from_secs(cfg.timeout_secs.into_inner()))
         .gzip(true)
         .deflate(true)
         .referer(false)

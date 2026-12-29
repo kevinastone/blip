@@ -11,8 +11,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use blip::build_router;
 use blip::config::{
-    AppConfig, DatabaseConfig, DeclarativeTarget, QbittorrentAuth, QbittorrentTarget,
-    ReconcileMode, SabnzbdTarget, TargetDriver, TargetRouting, WebhookTarget,
+    AppConfig, DatabaseConfig, DeclarativeTarget, JitterRatio, NonEmptyString, QbittorrentAuth,
+    QbittorrentTarget, ReconcileMode, SabnzbdTarget, TargetDriver, TargetRouting, WebhookTarget,
 };
 use blip::dispatch::Dispatcher;
 use blip::domain::{
@@ -237,7 +237,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
 
     let mut cfg = AppConfig::default();
     cfg.database.url = db_url.to_string();
-    cfg.polling.jitter_ratio = 0.0;
+    cfg.polling.jitter_ratio = JitterRatio::try_new(0.0).unwrap();
 
     let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
         .await
@@ -609,10 +609,10 @@ timeout_secs = 42
 
     let merged = merged_res.expect("load merged multi-source config");
     assert_eq!(merged.polling.default_interval_secs.as_secs(), 1200); // from 10-settings.yaml
-    assert_eq!(merged.polling.concurrency, 8); // overridden by BLIP__POLLING__CONCURRENCY
+    assert_eq!(merged.polling.concurrency.into_inner(), 8); // overridden by BLIP__POLLING__CONCURRENCY
     assert_eq!(merged.database.max_connections, 24); // set by BLIP__DATABASE__MAX_CONNECTIONS
     assert_eq!(merged.ui.default_sort.as_str(), "oldest"); // set by BLIP__UI__DEFAULT_SORT
-    assert_eq!(merged.http.timeout_secs, 42); // from override.toml
+    assert_eq!(merged.http.timeout_secs.into_inner(), 42); // from override.toml
 
     // Watchlists from ConfigMap (1) + symlinked Secret (1, without duplicating ..data!) + BLIP_WATCHLISTS (1) = 3
     assert_eq!(merged.watchlists.len(), 3);
@@ -723,25 +723,25 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
 
     let mut cfg = AppConfig::default();
     cfg.database.url = "sqlite::memory:".to_string();
-    cfg.polling.jitter_ratio = 0.0;
+    cfg.polling.jitter_ratio = JitterRatio::try_new(0.0).unwrap();
     cfg.targets = vec![
         DeclarativeTarget {
-            id: "sab".to_string(),
-            name: "SABnzbd".to_string(),
+            id: NonEmptyString::try_new("sab").unwrap(),
+            name: NonEmptyString::try_new("SABnzbd").unwrap(),
             routing: TargetRouting {
                 auto_mark_read: true,
                 ..Default::default()
             },
             driver: TargetDriver::Sabnzbd(SabnzbdTarget {
                 url: HttpUrl::parse(&sab_server.uri()).unwrap(),
-                api_key: "sab-secret-key".to_string(),
+                api_key: NonEmptyString::try_new("sab-secret-key").unwrap(),
                 category: Some("uhd".to_string()),
                 proxy_fetch: false,
             }),
         },
         DeclarativeTarget {
-            id: "qbit".to_string(),
-            name: "qBittorrent".to_string(),
+            id: NonEmptyString::try_new("qbit").unwrap(),
+            name: NonEmptyString::try_new("qBittorrent").unwrap(),
             routing: TargetRouting {
                 auto_mark_read: true,
                 ..Default::default()
@@ -759,8 +759,8 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
             }),
         },
         DeclarativeTarget {
-            id: "hook".to_string(),
-            name: "Webhook".to_string(),
+            id: NonEmptyString::try_new("hook").unwrap(),
+            name: NonEmptyString::try_new("Webhook").unwrap(),
             routing: TargetRouting {
                 auto_mark_read: false,
                 ..Default::default()

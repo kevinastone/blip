@@ -33,8 +33,8 @@ impl From<&DeclarativeTarget> for TargetSummary {
     fn from(t: &DeclarativeTarget) -> Self {
         let kind = t.kind();
         Self {
-            id: t.id.clone(),
-            name: t.name.clone(),
+            id: t.id.to_string(),
+            name: t.name.to_string(),
             kind,
             routing: t.routing.resolved(kind),
         }
@@ -107,7 +107,7 @@ impl Dispatcher {
     pub fn find_target(&self, target_id: &str) -> Option<&DeclarativeTarget> {
         self.targets
             .iter()
-            .find(|t| t.routing.enabled && t.id == target_id)
+            .find(|t| t.routing.enabled && t.id.as_str() == target_id)
     }
 
     pub async fn dispatch(&self, target: &DeclarativeTarget, entry: &Entry) -> AppResult<String> {
@@ -116,10 +116,7 @@ impl Dispatcher {
         })?;
 
         match &target.driver {
-            TargetDriver::Sabnzbd(sab) => {
-                self.dispatch_sabnzbd(&target.id, sab, entry, download_url)
-                    .await
-            }
+            TargetDriver::Sabnzbd(sab) => self.dispatch_sabnzbd(sab, entry, download_url).await,
             TargetDriver::Qbittorrent(qbit) => {
                 self.dispatch_qbittorrent(qbit, entry, download_url).await
             }
@@ -170,14 +167,11 @@ impl Dispatcher {
 
     async fn dispatch_sabnzbd(
         &self,
-        target_id: &str,
         sab: &SabnzbdTarget,
         entry: &Entry,
         download_url: &str,
     ) -> AppResult<String> {
-        let api_key = clean_opt_str(Some(&sab.api_key)).ok_or_else(|| {
-            AppError::Validation(format!("SABnzbd target '{target_id}' is missing api_key"))
-        })?;
+        let api_key = sab.api_key.to_string();
         let api_url = format!("{}/api", sab.url.trim_end_matches('/'));
         let category = clean_opt_str(sab.category.as_deref());
 
