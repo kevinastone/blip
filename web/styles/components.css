@@ -1,0 +1,37 @@
+@layer components {
+  .input-ctrl {
+    @apply rounded-md border border-border bg-bg px-2.5 py-1.5 text-[13px] text-ink placeholder:text-dim focus:border-accent focus:outline-none;
+  }
+
+  .btn {
+    @apply inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-elevated px-2.5 py-1.5 text-[12.5px] font-medium whitespace-nowrap text-ink transition-colors hover:enabled:border-dim hover:enabled:bg-hover disabled:cursor-not-allowed disabled:opacity-45;
+
+    &.btn-sm {
+      @apply px-2 py-0.75 text-[12px];
+    }
+
+    &.btn-primary {
+      @apply border-accent bg-accent font-semibold text-accent-fg hover:enabled:border-accent-hover hover:enabled:bg-accent-hover;
+    }
+
+    &.btn-danger {
+      @apply hover:enabled:border-danger hover:enabled:text-danger;
+    }
+
+    &.btn-dispatch {
+      @apply border-accent/45 text-accent hover:enabled:border-accent hover:enabled:bg-accent/14;
+    }
+
+    &.btn-ok {
+      @apply border-success text-success;
+    }
+
+    &.btn-err {
+      @apply border-danger text-danger;
+    }
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded border border-transparent px-1.5 py-px font-mono text-[11px] font-semibold;
+  }
+}
