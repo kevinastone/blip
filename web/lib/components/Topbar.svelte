@@ -7,7 +7,7 @@
     counts: EntryCounts
     showKbd: boolean
     onToggleKbd: () => void
-    onRefreshed?: () => void
+    onRefreshed?: () => void | Promise<void>
   }
 
   let { activeNav, counts, showKbd, onToggleKbd, onRefreshed }: Props = $props()

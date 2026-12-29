@@ -1,10 +1,16 @@
+use std::time::Duration;
+
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
 use crate::config::ReconcileMode;
 use crate::dispatch::{DispatchReceipt, TargetSummary};
@@ -13,6 +19,7 @@ use crate::domain::{
     PollInterval, UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
 };
 use crate::error::{AppError, AppResult};
+use crate::ingest::PollEvent;
 use crate::service::AppService;
 
 pub fn router() -> Router<AppService> {
@@ -22,6 +29,7 @@ pub fn router() -> Router<AppService> {
 fn v1_router() -> Router<AppService> {
     Router::new()
         .route("/status", get(status))
+        .route("/events", get(events_stream))
         .route("/tags", get(list_tags))
         .route("/targets", get(list_targets))
         .route("/watchlists", get(list_watchlists).post(create_watchlist))
@@ -38,6 +46,31 @@ fn v1_router() -> Router<AppService> {
         .route("/entries/mark-read", post(bulk_mark_read))
         .route("/entries/{id}", get(get_entry).patch(update_entry))
         .route("/entries/{id}/dispatch", post(dispatch_entry))
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SsePollPayload {
+    Completed(PollEvent),
+    Lagged { skipped: u64 },
+}
+
+async fn events_stream(
+    State(svc): State<AppService>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, axum::Error>>> {
+    let rx = svc.subscribe_poll_events();
+    let stream = BroadcastStream::new(rx).map(|msg| {
+        let payload = match msg {
+            Ok(event) => SsePollPayload::Completed(event),
+            Err(BroadcastStreamRecvError::Lagged(skipped)) => SsePollPayload::Lagged { skipped },
+        };
+        Event::default().event("polled").json_data(payload)
+    });
+    Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(30))
+            .text("keep-alive"),
+    )
 }
 
 /// JSON request extractor that maps Serde/domain newtype validation failures into
