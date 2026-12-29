@@ -58,11 +58,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
 
-      - name: Install, lint, check & build frontend SPA
+      - name: Install, lint, check, test & build frontend SPA
         run: |
           pnpm install --frozen-lockfile
           pnpm run lint
           pnpm run check
+          pnpm run test
           pnpm run build
 
       - name: Cache Cargo artifacts

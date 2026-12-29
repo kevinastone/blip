@@ -26,7 +26,7 @@
   let addUrl = $state('')
   let addTitle = $state('')
   let addTag = $state('')
-  let addInterval = $state('')
+  let addInterval = $state<string | number | null>('')
   let addSubmitting = $state(false)
   let bannerError = $state<string | null>(null)
 
@@ -40,26 +40,36 @@
   let editingId = $state<number | null>(null)
   let editTitle = $state('')
   let editTag = $state('')
-  let editInterval = $state('')
+  let editInterval = $state<string | number | null>('')
   let editUrl = $state('')
   let editSubmitting = $state(false)
   let editError = $state<string | null>(null)
   let pollState = $state<Record<number, 'pending' | 'queued' | 'error'>>({})
+
+  function parsePollOverride(
+    raw: string | number | null,
+  ): { ok: true; value: number | null } | { ok: false; error: string } {
+    if (raw === null) return { ok: true, value: null }
+    const text = String(raw).trim()
+    if (text === '') return { ok: true, value: null }
+    const n = Number(text)
+    if (!Number.isInteger(n) || n < 30) {
+      return { ok: false, error: 'Poll override must be an integer >= 30 seconds' }
+    }
+    return { ok: true, value: n }
+  }
 
   async function handleAddSubmit(ev: SubmitEvent) {
     ev.preventDefault()
     if (addSubmitting) return
     bannerError = null
 
-    let parsedInterval: number | null = null
-    if (addInterval.trim() !== '') {
-      const n = Number(addInterval.trim())
-      if (!Number.isInteger(n) || n < 30) {
-        bannerError = 'Poll override must be an integer >= 30 seconds'
-        return
-      }
-      parsedInterval = n
+    const parsed = parsePollOverride(addInterval)
+    if (!parsed.ok) {
+      bannerError = parsed.error
+      return
     }
+    const parsedInterval = parsed.value
 
     addSubmitting = true
     try {
@@ -126,15 +136,12 @@
     if (editSubmitting) return
     editError = null
 
-    let pollOverride: number | null = null
-    if (editInterval.trim() !== '') {
-      const n = Number(editInterval.trim())
-      if (!Number.isInteger(n) || n < 30) {
-        editError = 'Poll override must be an integer >= 30 seconds'
-        return
-      }
-      pollOverride = n
+    const parsed = parsePollOverride(editInterval)
+    if (!parsed.ok) {
+      editError = parsed.error
+      return
     }
+    const pollOverride = parsed.value
 
     const payload: {
       title: string
