@@ -18,12 +18,6 @@ export default defineConfig({
         src: 'web',
         assets: 'web/public',
       },
-      csp: {
-        mode: 'hash',
-        directives: {
-          'script-src': ['self'],
-        },
-      },
     }),
     tailwindcss(),
   ],

@@ -23,7 +23,7 @@ blip/
 ## Toolchain & Setup
 
 - Tools (`rust`, `node`, `pnpm`, `helm`) are managed by **`mise`** via `mise.toml`, `rust-toolchain.toml`, and `package.json` (`devEngines`). Keep version pins in their idiomatic files rather than duplicating them.
-- `rust-embed` (`#[folder = "dist/"]` in `src/http/assets.rs`) requires `dist/` to exist at compile time. Run `pnpm install --frozen-lockfile && pnpm run build` before `cargo build` or `cargo test` on a fresh checkout.
+- Release builds embed `dist/` via `rust-embed` (`#[folder = "dist/"]` in `src/http/assets.rs`) and require `pnpm run build` first. Debug builds (`cargo run`, `cargo test`) serve `dist/` transparently from disk when present and do not require building the frontend.
 
 ## Validation Commands
 

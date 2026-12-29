@@ -215,32 +215,13 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_eq!(counts.unread, 1);
     assert_eq!(counts.total, 1);
 
-    // 6. Verify SPA routes serve embedded index.html and /api/v1/entries/{id} returns full metadata
+    // 6. Verify /api/v1/entries/{id} returns full metadata for the remaining entry
     let remaining_id = store
         .list_entries(&EntryFilter::default())
         .await
         .unwrap()
         .entries[0]
         .id;
-
-    for spa_uri in ["/", &format!("/entries/{remaining_id}"), "/watchlists"] {
-        let resp = app
-            .clone()
-            .oneshot(Request::builder().uri(spa_uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let html = String::from_utf8(
-            resp.into_body()
-                .collect()
-                .await
-                .unwrap()
-                .to_bytes()
-                .to_vec(),
-        )
-        .unwrap();
-        assert!(html.contains("__sveltekit_"));
-    }
 
     let detail_api_resp = app
         .clone()
