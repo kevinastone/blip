@@ -30,7 +30,7 @@ impl SecretFeedUrl {
     pub fn parse(raw: &str) -> Result<Self, String> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            return Err("feed_url cannot be empty".to_string());
+            return Err("url cannot be empty".to_string());
         }
         let parsed = url::Url::parse(trimmed).map_err(|e| format!("invalid URL: {e}"))?;
         if !matches!(parsed.scheme(), "http" | "https") {
@@ -366,19 +366,6 @@ where
     }
 }
 
-pub(crate) fn deserialize_opt_http_url<'de, D>(deserializer: D) -> Result<Option<HttpUrl>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let opt = Option::<String>::deserialize(deserializer)?;
-    match clean_opt_str(opt.as_deref()) {
-        Some(raw) => HttpUrl::try_parse(&raw)
-            .map(Some)
-            .map_err(de::Error::custom),
-        None => Ok(None),
-    }
-}
-
 pub(crate) fn deserialize_opt_poll_interval<'de, D>(
     deserializer: D,
 ) -> Result<Option<PollInterval>, D::Error>
@@ -449,21 +436,6 @@ where
 {
     let inner = Option::<String>::deserialize(deserializer)?;
     Ok(Some(clean_opt_str(inner.as_deref())))
-}
-
-pub(crate) fn deserialize_double_opt_http_url<'de, D>(
-    deserializer: D,
-) -> Result<Option<Option<HttpUrl>>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let inner = Option::<String>::deserialize(deserializer)?;
-    match clean_opt_str(inner.as_deref()) {
-        Some(raw) => HttpUrl::try_parse(&raw)
-            .map(|u| Some(Some(u)))
-            .map_err(de::Error::custom),
-        None => Ok(Some(None)),
-    }
 }
 
 pub(crate) fn deserialize_opt_i64_lenient<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>

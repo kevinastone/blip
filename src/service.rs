@@ -73,8 +73,8 @@ impl AppService {
             .ok_or_else(|| AppError::NotFound(format!("watchlist {id} not found")))
     }
 
-    pub async fn preview_feed(&self, feed_url: &str) -> AppResult<ParsedFeed> {
-        self.fetcher.preview(feed_url).await
+    pub async fn preview_feed(&self, url: &str) -> AppResult<ParsedFeed> {
+        self.fetcher.preview(url).await
     }
 
     pub async fn create_watchlist(&self, spec: WatchlistSpec) -> AppResult<Watchlist> {

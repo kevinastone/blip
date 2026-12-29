@@ -482,7 +482,7 @@ struct EditWatchlistForm {
     title: String,
     tag: Option<String>,
     poll_interval_secs: Option<String>,
-    feed_url: Option<String>,
+    url: Option<String>,
 }
 
 impl EditWatchlistForm {
@@ -500,15 +500,14 @@ impl EditWatchlistForm {
             None => Some(None),
         };
 
-        let feed_url = match clean_opt_str(self.feed_url.as_deref()) {
+        let url = match clean_opt_str(self.url.as_deref()) {
             Some(raw) => Some(SecretFeedUrl::parse(&raw)?),
             None => None,
         };
 
         Ok(UpdateWatchlistInput {
             title: Some(title),
-            feed_url,
-            site_url: None,
+            url,
             tag: Some(clean_opt_str(self.tag.as_deref())),
             poll_interval_secs,
             enabled: None,
@@ -518,7 +517,7 @@ impl EditWatchlistForm {
 
 #[derive(Debug, Deserialize)]
 struct PreviewFeedForm {
-    feed_url: Option<String>,
+    url: Option<String>,
 }
 
 fn render_entry_partial(
@@ -732,7 +731,7 @@ async fn partial_preview_feed(
     State(svc): State<AppService>,
     Form(form): Form<PreviewFeedForm>,
 ) -> impl IntoResponse {
-    let Some(trimmed) = clean_opt_str(form.feed_url.as_deref()) else {
+    let Some(trimmed) = clean_opt_str(form.url.as_deref()) else {
         return HtmlTemplate(FeedPreviewPartialTemplate {
             feed_title: String::new(),
             entries: Vec::new(),

@@ -8,8 +8,7 @@ pub struct Model {
     pub id: i64,
     pub title: String,
     #[sea_orm(unique)]
-    pub feed_url: String,
-    pub site_url: Option<String>,
+    pub url: String,
     pub tag: Option<String>,
     pub poll_interval_secs: Option<i32>,
     pub enabled: bool,

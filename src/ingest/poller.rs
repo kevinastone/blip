@@ -162,7 +162,7 @@ pub async fn poll_single_watchlist(
     let polled_at = Utc::now();
     let base_interval = i64::from(wl.effective_poll_interval.as_secs());
 
-    let res = fetcher.fetch(wl.feed_url.expose_secret(), &wl.cache).await;
+    let res = fetcher.fetch(wl.url.expose_secret(), &wl.cache).await;
     let elapsed = started.elapsed();
 
     let (next_delay_secs, outcome) = match res {

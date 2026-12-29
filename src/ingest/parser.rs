@@ -42,7 +42,6 @@ struct FeedXmlParser {
     stack: Vec<String>,
     seen_root: bool,
     feed_title: Option<String>,
-    feed_site_url: Option<HttpUrl>,
     entries: Vec<EntryContent>,
     current_item: Option<(usize, RawItem)>,
     capture_depth: Option<usize>,
@@ -167,20 +166,12 @@ impl FeedXmlParser {
             return Ok(());
         }
 
-        if is_feed_header_field(&self.stack) {
-            match tag {
-                "title" if !is_empty && self.feed_title.is_none() => self.begin_capture(),
-                "link" if self.feed_site_url.is_none() => {
-                    if let Some(link) = parse_link_attrs(e, false) {
-                        if !link.is_self && !link.is_enclosure {
-                            self.feed_site_url = HttpUrl::parse(&link.href);
-                        }
-                    } else if !is_empty {
-                        self.begin_capture();
-                    }
-                }
-                _ => {}
-            }
+        if is_feed_header_field(&self.stack)
+            && tag == "title"
+            && !is_empty
+            && self.feed_title.is_none()
+        {
+            self.begin_capture();
         }
         Ok(())
     }
@@ -194,16 +185,8 @@ impl FeedXmlParser {
             {
                 if let Some((_, ref mut item)) = self.current_item {
                     commit_item_text(item, tag, val);
-                } else {
-                    match tag {
-                        "title" if self.feed_title.is_none() => {
-                            self.feed_title = Some(val.to_string());
-                        }
-                        "link" if self.feed_site_url.is_none() => {
-                            self.feed_site_url = HttpUrl::parse(val);
-                        }
-                        _ => {}
-                    }
+                } else if tag == "title" && self.feed_title.is_none() {
+                    self.feed_title = Some(val.to_string());
                 }
             }
             self.capture_depth = None;
@@ -228,7 +211,6 @@ impl FeedXmlParser {
         }
         Ok(ParsedFeed {
             title: self.feed_title,
-            site_url: self.feed_site_url,
             entries: self.entries,
         })
     }
@@ -608,7 +590,6 @@ mod tests {
 
         let feed = parse_feed_bytes(xml).expect("parse knaben feed");
         assert_eq!(feed.title.as_deref(), Some("Knaben Search & Releases"));
-        assert_eq!(feed.site_url.as_deref(), Some("https://knaben.org"));
         assert_eq!(feed.entries.len(), 1);
 
         let e = &feed.entries[0];
@@ -657,7 +638,6 @@ mod tests {
 
         let feed = parse_feed_bytes(xml).expect("parse atom");
         assert_eq!(feed.title.as_deref(), Some("Debian Releases"));
-        assert_eq!(feed.site_url.as_deref(), Some("https://example.org/"));
         assert_eq!(feed.entries.len(), 1);
 
         let e = &feed.entries[0];

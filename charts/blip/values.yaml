@@ -46,7 +46,7 @@ config:
   # prefer `extraConfigSecrets` (ExternalSecrets / SOPS / SealedSecrets) or `secretWatchlists`.
   watchlists: []
     # - title: "Kernel Releases"
-    #   feed_url: "https://www.kernel.org/feeds/kdist.xml"
+    #   url: "https://www.kernel.org/feeds/kdist.xml"
     #   tag: "linux"
     #   enabled: true
 
@@ -54,7 +54,7 @@ config:
 # Concatenates with `config.watchlists` and any `extraConfigSecrets` via Figment `admerge`.
 secretWatchlists: []
   # - title: "NZB Indexer - UHD"
-  #   feed_url: "https://indexer.example/api?t=search&cat=2045&apikey=secret"
+  #   url: "https://indexer.example/api?t=search&cat=2045&apikey=secret"
   #   tag: "uhd"
   #   poll_interval_secs: 900
   #   enabled: true

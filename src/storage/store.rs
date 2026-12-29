@@ -130,17 +130,14 @@ impl Store {
         let now = Utc::now();
 
         let existing = watchlists::Entity::find().all(&self.db).await?;
-        let mut by_url: HashMap<String, watchlists::Model> = existing
-            .into_iter()
-            .map(|m| (m.feed_url.clone(), m))
-            .collect();
+        let mut by_url: HashMap<String, watchlists::Model> =
+            existing.into_iter().map(|m| (m.url.clone(), m)).collect();
 
         for spec in declared {
-            let feed_url = spec.feed_url.expose_secret().to_string();
-            let desired_site = spec.site_url.as_ref().map(|u| u.as_str().to_string());
+            let url = spec.url.expose_secret().to_string();
             let desired_interval = spec.poll_interval_secs.map(PollInterval::as_secs);
 
-            if let Some(found) = by_url.remove(&feed_url) {
+            if let Some(found) = by_url.remove(&url) {
                 let mut active: watchlists::ActiveModel = found.clone().into();
                 let mut changed = false;
 
@@ -148,10 +145,6 @@ impl Store {
                     && &found.title != t
                 {
                     active.title = Set(t.clone());
-                    changed = true;
-                }
-                if desired_site.is_some() && found.site_url != desired_site {
-                    active.site_url = Set(desired_site);
                     changed = true;
                 }
                 if found.tag != spec.tag {
@@ -258,15 +251,15 @@ impl Store {
         spec: WatchlistSpec,
         managed_by_config: bool,
     ) -> AppResult<Watchlist> {
-        let feed_url = spec.feed_url.expose_secret();
+        let url = spec.url.expose_secret();
         let existing = watchlists::Entity::find()
-            .filter(watchlists::Column::FeedUrl.eq(feed_url))
+            .filter(watchlists::Column::Url.eq(url))
             .one(&self.db)
             .await?;
         if existing.is_some() {
             return Err(AppError::Conflict(format!(
-                "watchlist with feed URL '{}' already exists",
-                spec.feed_url.masked()
+                "watchlist with URL '{}' already exists",
+                spec.url.masked()
             )));
         }
 
@@ -292,28 +285,24 @@ impl Store {
             active.title = Set(title);
         }
 
-        if let Some(parsed_url) = input.feed_url {
+        if let Some(parsed_url) = input.url {
             let normalized = parsed_url.expose_secret().to_string();
-            if normalized != model.feed_url {
+            if normalized != model.url {
                 let conflict = watchlists::Entity::find()
-                    .filter(watchlists::Column::FeedUrl.eq(&normalized))
+                    .filter(watchlists::Column::Url.eq(&normalized))
                     .one(&self.db)
                     .await?;
                 if conflict.is_some() {
                     return Err(AppError::Conflict(
-                        "another watchlist already uses this feed URL".to_string(),
+                        "another watchlist already uses this URL".to_string(),
                     ));
                 }
-                active.feed_url = Set(normalized);
+                active.url = Set(normalized);
                 // Reset conditional cache headers when feed URL changes
                 active.etag = Set(None);
                 active.last_modified = Set(None);
                 active.next_poll_at = Set(Utc::now());
             }
-        }
-
-        if let Some(site_url) = input.site_url {
-            active.site_url = Set(site_url.map(HttpUrl::into_inner));
         }
 
         if let Some(tag) = input.tag {
@@ -366,7 +355,7 @@ impl Store {
                 DueWatchlist {
                     id: m.id,
                     title: m.title,
-                    feed_url: SecretFeedUrl::from_stored(m.feed_url),
+                    url: SecretFeedUrl::from_stored(m.url),
                     effective_poll_interval,
                     cache: CacheValidators {
                         etag: m.etag,
@@ -427,15 +416,10 @@ impl Store {
                 if !wl.managed_by_config
                     && let Some(disc) = clean_opt_str(feed.title.as_deref())
                 {
-                    let stored_url = SecretFeedUrl::from_stored(wl.feed_url.clone());
+                    let stored_url = SecretFeedUrl::from_stored(wl.url.clone());
                     if wl.title == stored_url.fallback_title() {
                         active.title = Set(disc);
                     }
-                }
-                if wl.site_url.is_none()
-                    && let Some(site) = feed.site_url
-                {
-                    active.site_url = Set(Some(site.into_inner()));
                 }
                 active.etag = Set(cache.etag);
                 active.last_modified = Set(cache.last_modified);
@@ -884,8 +868,7 @@ impl Store {
         Watchlist {
             id: m.id,
             title: m.title,
-            feed_url: SecretFeedUrl::from_stored(m.feed_url),
-            site_url: m.site_url.as_deref().and_then(HttpUrl::parse),
+            url: SecretFeedUrl::from_stored(m.url),
             tag: m.tag,
             poll_interval_secs,
             effective_poll_interval_secs,
@@ -910,8 +893,7 @@ fn new_watchlist_active_model(
 ) -> watchlists::ActiveModel {
     watchlists::ActiveModel {
         title: Set(spec.resolved_title()),
-        feed_url: Set(spec.feed_url.expose_secret().to_string()),
-        site_url: Set(spec.site_url.as_ref().map(|u| u.as_str().to_string())),
+        url: Set(spec.url.expose_secret().to_string()),
         tag: Set(spec.tag.clone()),
         poll_interval_secs: Set(spec.poll_interval_secs.map(PollInterval::as_secs)),
         enabled: Set(spec.enabled),

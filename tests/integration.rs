@@ -159,17 +159,15 @@ async fn declarative_reconcile_inheritance_and_strict_pruning() {
 
     let declared = vec![
         WatchlistSpec {
-            feed_url: SecretFeedUrl::parse("https://example.org/rss1.xml").unwrap(),
+            url: SecretFeedUrl::parse("https://example.org/rss1.xml").unwrap(),
             title: Some("Declarative Feed 1".to_string()),
-            site_url: None,
             tag: Some("movies".to_string()),
             poll_interval_secs: None, // inherits global default!
             enabled: true,
         },
         WatchlistSpec {
-            feed_url: SecretFeedUrl::parse("https://example.org/rss2.xml").unwrap(),
+            url: SecretFeedUrl::parse("https://example.org/rss2.xml").unwrap(),
             title: Some("Declarative Feed 2".to_string()),
-            site_url: None,
             tag: Some("tv".to_string()),
             poll_interval_secs: Some(PollInterval::try_new(600).unwrap()),
             enabled: true,
@@ -270,9 +268,9 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert_eq!(resp.status(), StatusCode::OK);
 
     // 2. Create watchlist via REST API (omitting poll_interval_secs so it stays null & inherits default)
-    let feed_url = format!("{}/torznab.xml", mock_server.uri());
+    let url = format!("{}/torznab.xml", mock_server.uri());
     let create_body = serde_json::json!({
-        "feed_url": feed_url,
+        "url": url,
         "tag": "isos"
     });
     let resp = app
@@ -509,7 +507,7 @@ reconcile:
   mode: "strict"
 watchlists:
   - title: "Private Indexer"
-    feed_url: "https://indexer.example/rss?apikey=${BLIP_TEST_INDEXER_KEY}"
+    url: "https://indexer.example/rss?apikey=${BLIP_TEST_INDEXER_KEY}"
     tag: "uhd"
 targets:
   - id: "sab"
@@ -529,7 +527,7 @@ targets:
     assert_eq!(cfg.reconcile.mode, ReconcileMode::Strict);
     assert_eq!(cfg.watchlists.len(), 1);
     assert_eq!(
-        cfg.watchlists[0].feed_url.expose_secret(),
+        cfg.watchlists[0].url.expose_secret(),
         "https://indexer.example/rss?apikey=s3cr3t-api-token"
     );
     assert_eq!(cfg.watchlists[0].poll_interval_secs, None);
@@ -549,7 +547,7 @@ polling:
   concurrency: 3
 watchlists:
   - title: "Public Kernel Feed"
-    feed_url: "https://www.kernel.org/feeds/kdist.xml"
+    url: "https://www.kernel.org/feeds/kdist.xml"
     tag: "public"
 "#,
     )
@@ -562,7 +560,7 @@ watchlists:
         r#"
 watchlists:
   - title: "Secret NZB Feed"
-    feed_url: "https://nzb.example/api?t=search&apikey=${BLIP_TEST_INDEXER_KEY}"
+    url: "https://nzb.example/api?t=search&apikey=${BLIP_TEST_INDEXER_KEY}"
     tag: "usenet"
     poll_interval_secs: 600
 "#,
@@ -595,7 +593,7 @@ timeout_secs = 42
         std::env::set_var("BLIP__UI__DEFAULT_SORT", "oldest");
         std::env::set_var(
             "BLIP_WATCHLISTS",
-            r#"[{"title":"Env Injected Feed","feed_url":"https://knaben.example/rss/env"}]"#,
+            r#"[{"title":"Env Injected Feed","url":"https://knaben.example/rss/env"}]"#,
         );
     }
 
@@ -627,7 +625,7 @@ timeout_secs = 42
         Some("Secret NZB Feed")
     );
     assert_eq!(
-        merged.watchlists[1].feed_url.expose_secret(),
+        merged.watchlists[1].url.expose_secret(),
         "https://nzb.example/api?t=search&apikey=s3cr3t-api-token"
     );
     assert_eq!(
@@ -792,7 +790,7 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
     // Seed both a Torznab (magnet) and Newznab (nzb) watchlist
     for (url_path, tag) in [("/torznab.xml", "torrents"), ("/newznab.xml", "usenet")] {
         let body = serde_json::json!({
-            "feed_url": format!("{}{}", feed_server.uri(), url_path),
+            "url": format!("{}{}", feed_server.uri(), url_path),
             "tag": tag
         });
         let resp = app
@@ -1054,7 +1052,7 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
         .unwrap();
     assert_eq!(same_origin_resp.status(), StatusCode::OK);
 
-    // 3. /api/v1/watchlists always masks feed_url secrets and hides cache internals
+    // 3. /api/v1/watchlists always masks url secrets and hides cache internals
     let create_resp = app
         .clone()
         .oneshot(
@@ -1063,7 +1061,7 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
                 .uri("/api/v1/watchlists")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{"title":"Secret Feed","feed_url":"https://indexer.example/api?t=search&apikey=supersecret123"}"#,
+                    r#"{"title":"Secret Feed","url":"https://indexer.example/api?t=search&apikey=supersecret123"}"#,
                 ))
                 .unwrap(),
         )
@@ -1083,16 +1081,15 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
     assert!(!create_body.contains("supersecret123"));
     let create_json: serde_json::Value = serde_json::from_str(&create_body).unwrap();
     assert!(create_json.get("masked_feed_url").is_none());
+    assert!(create_json.get("feed_url").is_none());
+    assert!(create_json.get("site_url").is_none());
     assert!(create_json.get("etag").is_none());
     assert!(
-        create_json["feed_url"]
+        create_json["url"]
             .as_str()
             .unwrap()
             .contains("apikey=%2A%2A%2A")
-            || create_json["feed_url"]
-                .as_str()
-                .unwrap()
-                .contains("apikey=***")
+            || create_json["url"].as_str().unwrap().contains("apikey=***")
     );
 
     // 4. Malicious javascript: / data: URLs in RSS feeds are stripped during parsing
@@ -1152,7 +1149,7 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
                 .uri("/api/v1/watchlists")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{"title":"Metrics Feed","tag":"uhd","feed_url":"https://indexer.example/api?apikey=metrics_secret_99"}"#,
+                    r#"{"title":"Metrics Feed","tag":"uhd","url":"https://indexer.example/api?apikey=metrics_secret_99"}"#,
                 ))
                 .unwrap(),
         )
@@ -1240,9 +1237,8 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
     store
         .reconcile_watchlists(
             &[WatchlistSpec {
-                feed_url: SecretFeedUrl::parse("https://declarative.example/rss.xml").unwrap(),
+                url: SecretFeedUrl::parse("https://declarative.example/rss.xml").unwrap(),
                 title: Some("Declarative Watchlist".to_string()),
-                site_url: None,
                 tag: Some("config".to_string()),
                 poll_interval_secs: None,
                 enabled: true,
@@ -1267,7 +1263,7 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
                 .uri("/api/v1/watchlists")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{"title":"Initial Feed","tag":"tv","poll_interval_secs":600,"feed_url":"https://indexer.example/rss?apikey=secret99"}"#,
+                    r#"{"title":"Initial Feed","tag":"tv","poll_interval_secs":600,"url":"https://indexer.example/rss?apikey=secret99"}"#,
                 ))
                 .unwrap(),
         )
@@ -1405,9 +1401,8 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
     let wl = store
         .create_watchlist(
             WatchlistSpec {
-                feed_url: SecretFeedUrl::parse("https://rss.knaben.org/test").unwrap(),
+                url: SecretFeedUrl::parse("https://rss.knaben.org/test").unwrap(),
                 title: Some("Knaben".to_string()),
-                site_url: None,
                 tag: None,
                 poll_interval_secs: None,
                 enabled: true,
@@ -1444,7 +1439,6 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
                 outcome: PollOutcome::Fetched {
                     feed: ParsedFeed {
                         title: None,
-                        site_url: None,
                         entries: vec![initial.clone()],
                     },
                     cache: CacheValidators::default(),
@@ -1489,7 +1483,6 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
                 outcome: PollOutcome::Fetched {
                     feed: ParsedFeed {
                         title: None,
-                        site_url: None,
                         entries: vec![updated_item],
                     },
                     cache: CacheValidators::default(),
@@ -1553,9 +1546,8 @@ async fn run_window_retention_for_database(db_url: &str) {
     let slow_wl = store
         .create_watchlist(
             WatchlistSpec {
-                feed_url: SecretFeedUrl::parse("https://slow.example/rss.xml").unwrap(),
+                url: SecretFeedUrl::parse("https://slow.example/rss.xml").unwrap(),
                 title: Some("Slow 6-Month Feed".to_string()),
-                site_url: None,
                 tag: Some("releases".to_string()),
                 poll_interval_secs: None,
                 enabled: true,
@@ -1568,9 +1560,8 @@ async fn run_window_retention_for_database(db_url: &str) {
     let fast_wl = store
         .create_watchlist(
             WatchlistSpec {
-                feed_url: SecretFeedUrl::parse("https://fast.example/rss.xml").unwrap(),
+                url: SecretFeedUrl::parse("https://fast.example/rss.xml").unwrap(),
                 title: Some("High-Volume Daily Feed".to_string()),
-                site_url: None,
                 tag: Some("daily".to_string()),
                 poll_interval_secs: None,
                 enabled: true,
@@ -1611,7 +1602,6 @@ async fn run_window_retention_for_database(db_url: &str) {
                     outcome: PollOutcome::Fetched {
                         feed: ParsedFeed {
                             title: None,
-                            site_url: None,
                             entries: slow_entries,
                         },
                         cache: CacheValidators::default(),
@@ -1661,7 +1651,6 @@ async fn run_window_retention_for_database(db_url: &str) {
                     outcome: PollOutcome::Fetched {
                         feed: ParsedFeed {
                             title: None,
-                            site_url: None,
                             entries: fast_entries.clone(),
                         },
                         cache: CacheValidators::default(),
@@ -1753,7 +1742,6 @@ async fn run_window_retention_for_database(db_url: &str) {
                 outcome: PollOutcome::Fetched {
                     feed: ParsedFeed {
                         title: None,
-                        site_url: None,
                         entries: latest_50,
                     },
                     cache: CacheValidators::default(),
@@ -1802,10 +1790,8 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
     let wl = store
         .create_watchlist(
             WatchlistSpec {
-                feed_url: SecretFeedUrl::parse(&format!("{}/preview.xml", mock_server.uri()))
-                    .unwrap(),
+                url: SecretFeedUrl::parse(&format!("{}/preview.xml", mock_server.uri())).unwrap(),
                 title: Some("HTMX Test Feed".to_string()),
-                site_url: None,
                 tag: Some("isos".to_string()),
                 poll_interval_secs: None,
                 enabled: true,
@@ -1825,7 +1811,6 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
                 outcome: PollOutcome::Fetched {
                     feed: ParsedFeed {
                         title: None,
-                        site_url: None,
                         entries: vec![EntryContent {
                             guid: "htmx-item-1".to_string(),
                             title: "Ubuntu.26.04.LTS.ISO".to_string(),
@@ -1960,7 +1945,7 @@ async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
     // 5. Feed preview partial renders server-side HTML entries
     let preview_url = format!("{}/preview.xml", mock_server.uri());
     let encoded: String = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("feed_url", &preview_url)
+        .append_pair("url", &preview_url)
         .finish();
     let preview_resp = app
         .clone()

@@ -198,16 +198,16 @@ async fn create_watchlist(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PreviewRequest {
-    #[serde(alias = "url")]
-    feed_url: String,
+    url: String,
 }
 
 async fn preview_watchlist(
     State(svc): State<AppService>,
     AppJson(req): AppJson<PreviewRequest>,
 ) -> AppResult<Json<ParsedFeed>> {
-    let mut parsed = svc.preview_feed(&req.feed_url).await?;
+    let mut parsed = svc.preview_feed(&req.url).await?;
     parsed.entries.truncate(25);
     Ok(Json(parsed))
 }

@@ -30,8 +30,8 @@
   <form method="post" action="/watchlists">
     <div class="form-grid">
       <div class="form-field">
-        <label for="add-feed-url">Feed URL (RSS / Atom / Torznab / Newznab)</label>
-        <input type="url" id="add-feed-url" name="feed_url" required placeholder="https://knaben.org/rss/... or https://indexer/api?t=search&amp;apikey=...">
+        <label for="add-url">Feed URL (RSS / Atom / Torznab / Newznab)</label>
+        <input type="url" id="add-url" name="url" required placeholder="https://knaben.org/rss/... or https://indexer/api?t=search&amp;apikey=...">
       </div>
       <div class="form-field">
         <label for="add-title">Title (optional)</label>
@@ -52,7 +52,7 @@
         type="button"
         class="btn"
         hx-post="/partials/watchlists/preview"
-        hx-include="#add-feed-url"
+        hx-include="#add-url"
         hx-target="#feed-preview-result"
         hx-swap="innerHTML"
         hx-disabled-elt="this"

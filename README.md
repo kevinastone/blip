@@ -87,10 +87,10 @@ targets:
 | `GET /healthz` / `GET /readyz` | Liveness and DB readiness probes |
 | `GET /api/v1/status` | Runtime backend, reconcile mode, default sort, `polling` & `retention` status, and entry counts |
 | `GET /api/v1/targets` | List enabled dispatch targets (redacted; no secrets) |
-| `GET /api/v1/watchlists` | List watchlists with masked `feed_url`, `poll` state, and `counts` |
+| `GET /api/v1/watchlists` | List watchlists with masked `url`, `poll` state, and `counts` |
 | `POST /api/v1/watchlists` | Create a watchlist and queue immediate poll |
-| `POST /api/v1/watchlists/preview` | Dry-run fetch & parse a feed URL (`{"feed_url": "..."}`) |
-| `PATCH /api/v1/watchlists/{id}` | Update title, `feed_url`, `site_url`, `tag`, `poll_interval_secs`, or `enabled` |
+| `POST /api/v1/watchlists/preview` | Dry-run fetch & parse a feed URL (`{"url": "..."}`) |
+| `PATCH /api/v1/watchlists/{id}` | Update `title`, `url`, `tag`, `poll_interval_secs`, or `enabled` |
 | `DELETE /api/v1/watchlists/{id}` | Delete watchlist and cascade entries |
 | `POST /api/v1/watchlists/{id}/refresh` | Queue immediate poll for a single watchlist |
 | `POST /api/v1/watchlists/refresh` | Queue immediate poll for all enabled watchlists |

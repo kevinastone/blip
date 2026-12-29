@@ -9,10 +9,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use types::{
-    deserialize_double_opt_http_url, deserialize_double_opt_trimmed, deserialize_double_option,
-    deserialize_opt_bool_lenient, deserialize_opt_http_url, deserialize_opt_i64_lenient,
-    deserialize_opt_non_empty_title, deserialize_opt_poll_interval, deserialize_opt_trimmed,
-    deserialize_opt_u64_lenient,
+    deserialize_double_opt_trimmed, deserialize_double_option, deserialize_opt_bool_lenient,
+    deserialize_opt_i64_lenient, deserialize_opt_non_empty_title, deserialize_opt_poll_interval,
+    deserialize_opt_trimmed, deserialize_opt_u64_lenient,
 };
 
 fn default_true() -> bool {
@@ -59,12 +58,9 @@ pub struct CacheValidators {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WatchlistSpec {
-    #[serde(alias = "url")]
-    pub feed_url: SecretFeedUrl,
+    pub url: SecretFeedUrl,
     #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
     pub title: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_opt_http_url")]
-    pub site_url: Option<HttpUrl>,
     #[serde(default, deserialize_with = "deserialize_opt_trimmed")]
     pub tag: Option<String>,
     /// Optional per-watchlist override; when `None`, dynamically inherits `polling.default_interval_secs`.
@@ -78,7 +74,7 @@ impl WatchlistSpec {
     pub fn resolved_title(&self) -> String {
         self.title
             .clone()
-            .unwrap_or_else(|| self.feed_url.fallback_title())
+            .unwrap_or_else(|| self.url.fallback_title())
     }
 }
 
@@ -101,8 +97,7 @@ pub struct Watchlist {
     pub id: i64,
     pub title: String,
     /// Masked automatically on JSON serialization and display.
-    pub feed_url: SecretFeedUrl,
-    pub site_url: Option<HttpUrl>,
+    pub url: SecretFeedUrl,
     pub tag: Option<String>,
     /// Explicit per-watchlist override; `None` means it inherits `polling.default_interval_secs` from config.
     pub poll_interval_secs: Option<PollInterval>,
@@ -121,7 +116,7 @@ pub struct Watchlist {
 pub struct DueWatchlist {
     pub id: i64,
     pub title: String,
-    pub feed_url: SecretFeedUrl,
+    pub url: SecretFeedUrl,
     pub effective_poll_interval: PollInterval,
     pub cache: CacheValidators,
     pub consecutive_failures: i32,
@@ -132,9 +127,7 @@ pub struct DueWatchlist {
 pub struct UpdateWatchlistInput {
     #[serde(default, deserialize_with = "deserialize_opt_non_empty_title")]
     pub title: Option<String>,
-    pub feed_url: Option<SecretFeedUrl>,
-    #[serde(default, deserialize_with = "deserialize_double_opt_http_url")]
-    pub site_url: Option<Option<HttpUrl>>,
+    pub url: Option<SecretFeedUrl>,
     #[serde(default, deserialize_with = "deserialize_double_opt_trimmed")]
     pub tag: Option<Option<String>>,
     /// `Some(None)` clears custom override back to global default; `Some(Some(v))` sets override.
@@ -147,8 +140,7 @@ impl UpdateWatchlistInput {
     /// Returns `true` when any declarative configuration field (rather than runtime `enabled`) is set.
     pub fn modifies_config_fields(&self) -> bool {
         self.title.is_some()
-            || self.feed_url.is_some()
-            || self.site_url.is_some()
+            || self.url.is_some()
             || self.tag.is_some()
             || self.poll_interval_secs.is_some()
     }
@@ -215,7 +207,6 @@ impl Entry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
-    pub site_url: Option<HttpUrl>,
     pub entries: Vec<EntryContent>,
 }
 

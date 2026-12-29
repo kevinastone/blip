@@ -49,13 +49,13 @@ ui:
 
 watchlists: []
   # - title: "Knaben - Ubuntu 24.04"
-  #   feed_url: "https://knaben.org/rss/..."
+  #   url: "https://knaben.org/rss/..."
   #   tag: "isos"
   #   # poll_interval_secs omitted -> dynamically inherits polling.default_interval_secs
   #   enabled: true
   #
   # - title: "NZB Indexer - UHD Releases"
-  #   feed_url: "https://indexer.example/api?t=search&cat=2045&apikey=${INDEXER_API_KEY}"
+  #   url: "https://indexer.example/api?t=search&cat=2045&apikey=${INDEXER_API_KEY}"
   #   tag: "uhd"
   #   poll_interval_secs: 900
   #   enabled: true
