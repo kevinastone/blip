@@ -4,6 +4,7 @@ dist
 tests
 .git
 .github
+.zed
 .direnv
 *.db
 *.db-shm
