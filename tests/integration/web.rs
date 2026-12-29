@@ -157,6 +157,7 @@ async fn embedded_vite_spa_assets_fallback_and_strict_csp() {
             .to_str()
             .unwrap();
         assert!(csp.contains("style-src 'self'"));
+        assert!(csp.contains("style-src-attr 'unsafe-inline'"));
         assert!(csp.contains("script-src 'self'"));
     }
 
