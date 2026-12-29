@@ -343,7 +343,7 @@
                 class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 border-b border-border px-3 py-2 last:border-b-0"
               >
                 <div class="flex min-w-0 flex-col gap-1">
-                  <div class="break-words text-[13.5px] font-medium text-ink">{item.title}</div>
+                  <div class="wrap-break-word text-[13.5px] font-medium text-ink">{item.title}</div>
                   <div class="flex flex-wrap items-center gap-1.75 text-[12px] text-muted">
                     <span class="badge {payloadBadgeClasses(item.payload_kind)}">
                       {item.payload_kind.toUpperCase()}

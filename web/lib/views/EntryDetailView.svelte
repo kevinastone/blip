@@ -193,7 +193,7 @@
   </div>
 
   <article class="rounded-lg border border-border bg-elevated px-4 py-3.5">
-    <h1 class="m-0 break-words text-[18px] leading-snug font-semibold text-ink">
+    <h1 class="m-0 wrap-break-word text-[18px] leading-snug font-semibold text-ink">
       {#if entry.entry_url}
         <a
           href={entry.entry_url}

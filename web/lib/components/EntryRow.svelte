@@ -69,7 +69,7 @@
     <div class="flex min-w-0 items-baseline gap-2">
       <a
         href="/entries/{entry.id}"
-        class="break-words text-[14px] text-ink hover:text-accent hover:underline {entry.is_read
+        class="wrap-break-word text-[14px] text-ink hover:text-accent hover:underline {entry.is_read
           ? 'font-normal'
           : 'font-semibold'}"
       >

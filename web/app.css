@@ -85,7 +85,7 @@
   }
 
   .detail-summary {
-    @apply m-0 break-words text-[14px] leading-relaxed text-ink;
+    @apply m-0 wrap-break-word text-[14px] leading-relaxed text-ink;
     overflow-wrap: anywhere;
   }
 
