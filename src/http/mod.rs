@@ -1,7 +1,6 @@
 mod api;
 mod assets;
 mod ops;
-mod web;
 
 use axum::Router;
 use axum::extract::Request;
@@ -19,8 +18,8 @@ const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self
 pub fn build_router(service: AppService) -> Router {
     let router = Router::new()
         .merge(api::router())
-        .merge(web::router())
-        .merge(assets::router());
+        .merge(assets::router())
+        .fallback(assets::serve_spa_fallback);
 
     ops::attach(router, &service)
         .layer(middleware::from_fn(csrf_and_security_headers))
