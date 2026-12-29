@@ -13,8 +13,6 @@ use tower_http::trace::TraceLayer;
 
 use crate::service::AppService;
 
-const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
-
 pub fn build_router(service: AppService) -> Router {
     let router = Router::new()
         .merge(api::router())
@@ -39,7 +37,7 @@ async fn csrf_and_security_headers(req: Request, next: Next) -> Response {
     let headers = resp.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP_HEADER),
+        assets::csp_header_value().clone(),
     );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,

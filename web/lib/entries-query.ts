@@ -1,10 +1,5 @@
 import type { EntriesQuery, EntrySortOrder, EntryStatusFilter } from './types'
 
-export type Route =
-  | { name: 'entries'; query: EntriesQuery }
-  | { name: 'entry'; id: number }
-  | { name: 'watchlists' }
-
 function parseStatus(raw: string | null, starred: boolean): EntryStatusFilter {
   if (starred && raw === null) return 'all'
   const lower = raw?.trim().toLowerCase()
@@ -34,22 +29,14 @@ function parseSort(raw: string | null): EntrySortOrder | null {
   }
 }
 
-export function parseLocation(pathname: string, search: string): Route {
-  if (pathname === '/watchlists' || pathname === '/watchlists/') {
-    return { name: 'watchlists' }
-  }
-
-  const entryMatch = /^\/entries\/(\d+)\/?$/.exec(pathname)
-  if (entryMatch) {
-    return { name: 'entry', id: Number(entryMatch[1]) }
-  }
-
-  const params = new URLSearchParams(search)
+export function parseEntriesQuery(
+  params: Pick<URLSearchParams, 'get'>,
+): EntriesQuery {
   const starredRaw = params.get('starred')
   const starred = starredRaw === 'true' || starredRaw === '1'
   const status = parseStatus(params.get('status'), starred)
   const wlRaw = params.get('watchlist_id')?.trim()
-  const wlNum = wlRaw ? Number(wlRaw) : NaN
+  const wlNum = wlRaw ? Number(wlRaw) : Number.NaN
   const watchlist_id = Number.isInteger(wlNum) && wlNum > 0 ? wlNum : null
   const tag = params.get('tag')?.trim() ?? ''
   const q = params.get('q')?.trim() ?? ''
@@ -60,10 +47,7 @@ export function parseLocation(pathname: string, search: string): Route {
   const offsetRaw = Number(params.get('offset'))
   const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0
 
-  return {
-    name: 'entries',
-    query: { status, starred, watchlist_id, tag, q, sort, limit, offset },
-  }
+  return { status, starred, watchlist_id, tag, q, sort, limit, offset }
 }
 
 export function buildEntriesHref(
@@ -85,51 +69,3 @@ export function buildEntriesHref(
     params.set('offset', String(query.offset))
   return `/?${params.toString()}`
 }
-
-class Router {
-  current = $state<Route>(
-    parseLocation(window.location.pathname, window.location.search),
-  )
-
-  constructor() {
-    window.addEventListener('popstate', () => {
-      this.current = parseLocation(
-        window.location.pathname,
-        window.location.search,
-      )
-    })
-  }
-
-  navigate(href: string, replace = false) {
-    const url = new URL(href, window.location.origin)
-    if (replace) {
-      window.history.replaceState(null, '', url.pathname + url.search)
-    } else {
-      window.history.pushState(null, '', url.pathname + url.search)
-    }
-    this.current = parseLocation(url.pathname, url.search)
-  }
-
-  handleLinkClick = (ev: MouseEvent) => {
-    if (
-      ev.defaultPrevented ||
-      ev.button !== 0 ||
-      ev.metaKey ||
-      ev.ctrlKey ||
-      ev.shiftKey ||
-      ev.altKey
-    ) {
-      return
-    }
-    const anchor = (ev.target as HTMLElement | null)?.closest('a')
-    if (!anchor) return
-    if (anchor.target && anchor.target !== '_self') return
-    if (anchor.hasAttribute('download')) return
-    const href = anchor.getAttribute('href')
-    if (!href?.startsWith('/')) return
-    ev.preventDefault()
-    this.navigate(href)
-  }
-}
-
-export const router = new Router()

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { api } from '../api'
   import EntryRow, { type DispatchStatus } from '../components/EntryRow.svelte'
+  import { buildEntriesHref } from '../entries-query'
   import { copyToClipboard, matchingTargets } from '../format'
-  import { buildEntriesHref, router } from '../router.svelte'
   import type {
     EntriesQuery,
     Entry,
@@ -21,6 +21,7 @@
     refreshToken: number
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
+    onNavigate?: (href: string) => void
   }
 
   let {
@@ -32,6 +33,7 @@
     refreshToken,
     onCountsChange,
     onWatchlistsRefresh,
+    onNavigate,
   }: Props = $props()
 
   let pageTitle = $derived(
@@ -139,7 +141,7 @@
       ...patch,
       offset: patch.offset ?? 0,
     }
-    router.navigate(buildEntriesHref(next, defaultSort))
+    onNavigate?.(buildEntriesHref(next, defaultSort))
   }
 
   function handleSearchSubmit(ev: SubmitEvent) {
@@ -266,7 +268,7 @@
         }
       } else if (ev.key === 'Enter' || ev.key === 'o') {
         ev.preventDefault()
-        router.navigate(`/entries/${focused.id}`)
+        onNavigate?.(`/entries/${focused.id}`)
       } else if (ev.key === 'v' && focused.entry_url) {
         ev.preventDefault()
         window.open(focused.entry_url, '_blank', 'noopener')

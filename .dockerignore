@@ -1,6 +1,7 @@
 target
 node_modules
 dist
+.svelte-kit
 tests
 .git
 .github

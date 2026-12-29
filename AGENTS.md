@@ -12,7 +12,7 @@ Guidance for AI coding agents working in `blip`.
 blip/
 ├── src/                # Rust backend (domain, config, storage, ingest, dispatch, http, service, metrics)
 ├── tests/integration/  # Rust integration tests (SQLite + PostgreSQL)
-├── web/                # Svelte 5 + TypeScript + Tailwind CSS v4 SPA (entry: web/main.ts)
+├── web/                # SvelteKit static SPA (Svelte 5 + TS + Tailwind v4 under web/routes/)
 ├── dist/               # Vite build output (gitignored, embedded via rust-embed in src/http/assets.rs)
 ├── charts/blip/        # Helm chart
 ├── mise.toml           # Dev toolchain config (reads rust-toolchain.toml + package.json devEngines)
