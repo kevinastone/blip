@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/kevinastone/blip/compare/v0.2.1...v0.2.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **http:** allow inline style attributes in CSP for SvelteKit announcer ([dc93820](https://github.com/kevinastone/blip/commit/dc93820aed31d6af3d12e6581b778bb8d3347afc))
+
 ## [0.2.1](https://github.com/kevinastone/blip/compare/v0.2.0...v0.2.1) (2026-12-29)
 
 
