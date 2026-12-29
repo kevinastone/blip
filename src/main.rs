@@ -6,7 +6,8 @@ use tracing_subscriber::EnvFilter;
 use blip::build_router;
 use blip::config::{AppConfig, LogFormat};
 use blip::dispatch::Dispatcher;
-use blip::ingest::{FeedFetcher, spawn_background_workers};
+use blip::ingest::{FeedFetcher, spawn_background_workers_with_metrics};
+use blip::metrics::MetricsRegistry;
 use blip::service::AppService;
 use blip::storage::Store;
 
@@ -40,13 +41,22 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    let metrics = MetricsRegistry::with_backend(store.backend_name())?;
+    metrics.install_global();
+    if let Ok((watchlists, counts)) =
+        tokio::try_join!(store.list_watchlists(), store.entry_counts())
+    {
+        metrics.update_db_snapshot(store.backend_name(), watchlists, counts);
+    }
+
     let fetcher = FeedFetcher::new(&config.http)?;
     let dispatcher = Dispatcher::new(&config.http, config.targets.clone())?;
-    let poller = spawn_background_workers(
+    let poller = spawn_background_workers_with_metrics(
         store.clone(),
         fetcher.clone(),
         config.polling.clone(),
         config.retention.clone(),
+        metrics.clone(),
     );
     // Trigger an immediate initial check for any due watchlists on startup
     poller.trigger_now();
@@ -62,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
+    metrics.shutdown();
     Ok(())
 }
 

@@ -27,10 +27,14 @@ pub struct PollerHandle {
 
 impl PollerHandle {
     pub fn new() -> Self {
+        Self::with_metrics(MetricsRegistry::new())
+    }
+
+    pub fn with_metrics(metrics: MetricsRegistry) -> Self {
         let (events, _) = broadcast::channel(32);
         Self {
             wake: Arc::new(Notify::new()),
-            metrics: MetricsRegistry::new(),
+            metrics,
             events,
         }
     }
@@ -64,7 +68,23 @@ pub fn spawn_background_workers(
     polling_cfg: PollingConfig,
     retention_cfg: RetentionConfig,
 ) -> PollerHandle {
-    let handle = PollerHandle::new();
+    spawn_background_workers_with_metrics(
+        store,
+        fetcher,
+        polling_cfg,
+        retention_cfg,
+        MetricsRegistry::new(),
+    )
+}
+
+pub fn spawn_background_workers_with_metrics(
+    store: Store,
+    fetcher: FeedFetcher,
+    polling_cfg: PollingConfig,
+    retention_cfg: RetentionConfig,
+    metrics: MetricsRegistry,
+) -> PollerHandle {
+    let handle = PollerHandle::with_metrics(metrics);
 
     if polling_cfg.enabled {
         let poll_store = store.clone();
@@ -120,9 +140,23 @@ async fn run_poller_loop(
         )
         .await
         {
-            Ok(polled) if polled > 0 => handle.notify_polled(polled),
+            Ok(polled) if polled > 0 => {
+                refresh_db_metrics_snapshot(&store, handle.metrics()).await;
+                handle.notify_polled(polled);
+            }
             Ok(_) => {}
             Err(err) => tracing::error!(error = %err, "error while polling due watchlists"),
+        }
+    }
+}
+
+async fn refresh_db_metrics_snapshot(store: &Store, metrics: &MetricsRegistry) {
+    match tokio::try_join!(store.list_watchlists(), store.entry_counts()) {
+        Ok((watchlists, counts)) => {
+            metrics.update_db_snapshot(store.backend_name(), watchlists, counts);
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to refresh database metrics snapshot");
         }
     }
 }
@@ -298,6 +332,7 @@ async fn run_retention_loop(store: Store, cfg: RetentionConfig, metrics: Metrics
             Ok(report) if report.entries_pruned > 0 || report.tombstones_pruned > 0 => {
                 if report.entries_pruned > 0 {
                     metrics.record_retention_pruned(report.entries_pruned);
+                    refresh_db_metrics_snapshot(&store, &metrics).await;
                 }
                 tracing::info!(
                     entries_pruned = report.entries_pruned,

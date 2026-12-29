@@ -79,7 +79,7 @@ async fn prometheus_metrics(State(svc): State<AppService>) -> AppResult<Response
     let counts = svc.entry_counts().await?;
     let body = svc
         .metrics()
-        .render_prometheus(svc.backend_name(), &watchlists, &counts);
+        .render_prometheus(svc.backend_name(), watchlists, counts)?;
 
     Ok((
         [(

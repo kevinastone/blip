@@ -83,16 +83,18 @@ async fn prometheus_metrics_endpoint_and_disable_toggle() {
             .to_vec(),
     )
     .unwrap();
-    assert!(body.contains("blip_build_info{version="));
+    assert!(body.contains("blip_build_info{database_backend=\"sqlite\",version="));
     assert!(body.contains("blip_watchlists_total 1"));
     assert!(body.contains("blip_watchlists_enabled 1"));
-    assert!(body.contains("blip_watchlist_consecutive_failures{watchlist_id=\"1\",title=\"Metrics Feed\",tag=\"uhd\"} 0"));
+    assert!(body.contains("blip_watchlist_consecutive_failures{tag=\"uhd\",title=\"Metrics Feed\",watchlist_id=\"1\"} 0"));
     assert!(body.contains("blip_entries_total{status=\"unread\"} 0"));
     assert!(body.contains("blip_poll_runs_total{outcome=\"fetched\"} 0"));
     assert!(body.contains(
         "blip_http_requests_total{method=\"POST\",route=\"/api/v1/watchlists\",status=\"201\"} 1"
     ));
-    assert!(body.contains("blip_http_request_duration_seconds_bucket{le=\"+Inf\"} 1"));
+    assert!(body.contains(
+        "blip_http_request_duration_seconds_bucket{method=\"POST\",route=\"/api/v1/watchlists\",status=\"201\",le=\"+Inf\"} 1"
+    ));
     assert!(!body.contains("metrics_secret_99"));
 
     // When metrics.enabled = false, /metrics returns 404

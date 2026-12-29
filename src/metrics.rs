@@ -1,8 +1,11 @@
-use std::collections::BTreeMap;
-use std::fmt::{Display, Write as _};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
+
+use opentelemetry::KeyValue;
+use opentelemetry::metrics::{Counter, Histogram, MeterProvider as _, ObservableGauge};
+use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::metrics::SdkMeterProvider;
+use prometheus::{Registry, TextEncoder};
 
 use crate::domain::{EntryCounts, PollOutcomeKind, Watchlist};
 
@@ -10,42 +13,26 @@ const POLL_BUCKETS: &[f64] = &[0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0];
 const HTTP_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5];
 
 #[derive(Debug, Default)]
-struct HistogramState {
-    buckets: Vec<(f64, u64)>,
-    count: u64,
-    sum: f64,
-}
-
-impl HistogramState {
-    fn new(bounds: &[f64]) -> Self {
-        Self {
-            buckets: bounds.iter().map(|&b| (b, 0)).collect(),
-            count: 0,
-            sum: 0.0,
-        }
-    }
-
-    fn observe(&mut self, value: f64) {
-        self.count += 1;
-        self.sum += value;
-        for (bound, count) in &mut self.buckets {
-            if value <= *bound {
-                *count += 1;
-            }
-        }
-    }
+struct DbSnapshot {
+    backend_name: Option<&'static str>,
+    watchlists: Vec<Watchlist>,
+    counts: EntryCounts,
 }
 
 struct MetricsInner {
-    poll_fetched: AtomicU64,
-    poll_not_modified: AtomicU64,
-    poll_errors: AtomicU64,
-    poll_entries_discovered: AtomicU64,
-    retention_pruned: AtomicU64,
-    poll_duration: Mutex<HistogramState>,
-    http_duration: Mutex<HistogramState>,
-    dispatch_counts: Mutex<BTreeMap<(String, String, &'static str), u64>>,
-    http_requests: Mutex<BTreeMap<(String, String, u16), u64>>,
+    provider: SdkMeterProvider,
+    prometheus_registry: Registry,
+    db_snapshot: Arc<RwLock<DbSnapshot>>,
+    poll_runs: Counter<u64>,
+    poll_entries_discovered: Counter<u64>,
+    retention_pruned_entries: Counter<u64>,
+    poll_duration: Histogram<f64>,
+    dispatch_total: Counter<u64>,
+    http_requests: Counter<u64>,
+    http_duration: Histogram<f64>,
+    // Keep observable gauge registrations alive for the lifetime of the registry.
+    _observable_gauges: Vec<ObservableGauge<u64>>,
+    _observable_i64_gauges: Vec<ObservableGauge<i64>>,
 }
 
 #[derive(Clone)]
@@ -60,316 +47,343 @@ impl Default for MetricsRegistry {
 }
 
 impl MetricsRegistry {
+    /// Creates an in-process OpenTelemetry meter provider backed by a Prometheus pull exporter.
     pub fn new() -> Self {
-        Self {
+        Self::build(None).expect("in-memory Prometheus metrics registry should initialize")
+    }
+
+    /// Creates an OpenTelemetry meter provider with database backend resource metadata.
+    pub fn with_backend(backend_name: &'static str) -> anyhow::Result<Self> {
+        Self::build(Some(backend_name))
+    }
+
+    fn build(backend_name: Option<&'static str>) -> anyhow::Result<Self> {
+        let prometheus_registry = Registry::new();
+        let prometheus_exporter = opentelemetry_prometheus::exporter()
+            .with_registry(prometheus_registry.clone())
+            .scope_info_enabled(false)
+            .without_target_info()
+            .build()?;
+
+        let mut resource_attrs = vec![
+            KeyValue::new("service.name", "blip"),
+            KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
+        ];
+        if let Some(backend) = backend_name {
+            resource_attrs.push(KeyValue::new("database.backend", backend));
+        }
+        let resource = Resource::builder_empty()
+            .with_attributes(resource_attrs)
+            .build();
+
+        let provider = SdkMeterProvider::builder()
+            .with_resource(resource)
+            .with_reader(prometheus_exporter)
+            .build();
+        let meter = provider.meter("blip");
+
+        let poll_runs = meter
+            .u64_counter("blip.poll.runs")
+            .with_description("Total feed poll attempts by outcome.")
+            .build();
+        for kind in [
+            PollOutcomeKind::Fetched,
+            PollOutcomeKind::NotModified,
+            PollOutcomeKind::Error,
+        ] {
+            poll_runs.add(0, &[KeyValue::new("outcome", kind.as_str())]);
+        }
+
+        let poll_entries_discovered = meter
+            .u64_counter("blip.poll.entries_discovered")
+            .with_description("Total new feed entries discovered across polls.")
+            .build();
+        poll_entries_discovered.add(0, &[]);
+
+        let retention_pruned_entries = meter
+            .u64_counter("blip.retention.pruned_entries")
+            .with_description("Total excess read entries removed by window retention sweeps.")
+            .build();
+        retention_pruned_entries.add(0, &[]);
+
+        let poll_duration = meter
+            .f64_histogram("blip.poll.duration")
+            .with_unit("s")
+            .with_description("Feed poll fetch and parse duration in seconds.")
+            .with_boundaries(POLL_BUCKETS.to_vec())
+            .build();
+
+        let dispatch_total = meter
+            .u64_counter("blip.dispatch")
+            .with_description("Total download target dispatch attempts by target and outcome.")
+            .build();
+
+        let http_requests = meter
+            .u64_counter("blip.http.requests")
+            .with_description("Total HTTP requests handled by method, route, and status.")
+            .build();
+
+        let http_duration = meter
+            .f64_histogram("blip.http.request.duration")
+            .with_unit("s")
+            .with_description("HTTP request handling duration in seconds.")
+            .with_boundaries(HTTP_BUCKETS.to_vec())
+            .build();
+
+        let db_snapshot = Arc::new(RwLock::new(DbSnapshot {
+            backend_name,
+            watchlists: Vec::new(),
+            counts: EntryCounts::default(),
+        }));
+
+        let build_info = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.build.info")
+                .with_description("Build and runtime information for blip.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read()
+                        && let Some(backend) = guard.backend_name
+                    {
+                        observer.observe(
+                            1,
+                            &[
+                                KeyValue::new("version", env!("CARGO_PKG_VERSION")),
+                                KeyValue::new("database_backend", backend),
+                            ],
+                        );
+                    }
+                })
+                .build()
+        };
+
+        let watchlists_total = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.watchlists.total")
+                .with_description("Total number of configured watchlists.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        observer.observe(guard.watchlists.len() as u64, &[]);
+                    }
+                })
+                .build()
+        };
+
+        let watchlists_enabled = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.watchlists.enabled")
+                .with_description("Number of enabled watchlists.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        let count = guard.watchlists.iter().filter(|w| w.enabled).count() as u64;
+                        observer.observe(count, &[]);
+                    }
+                })
+                .build()
+        };
+
+        let watchlists_failing = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.watchlists.failing")
+                .with_description("Number of enabled watchlists currently in an error state.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        let count = guard
+                            .watchlists
+                            .iter()
+                            .filter(|w| w.enabled && w.poll.consecutive_failures > 0)
+                            .count() as u64;
+                        observer.observe(count, &[]);
+                    }
+                })
+                .build()
+        };
+
+        let watchlist_consecutive_failures = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.watchlist.consecutive_failures")
+                .with_description("Consecutive poll failures per watchlist.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        for wl in &guard.watchlists {
+                            observer.observe(
+                                wl.poll.consecutive_failures.max(0) as u64,
+                                &[
+                                    KeyValue::new("watchlist_id", wl.id.to_string()),
+                                    KeyValue::new("title", wl.title.clone()),
+                                    KeyValue::new("tag", wl.tag.clone().unwrap_or_default()),
+                                ],
+                            );
+                        }
+                    }
+                })
+                .build()
+        };
+
+        let watchlist_last_poll_timestamp = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .i64_observable_gauge("blip.watchlist.last_poll_timestamp")
+                .with_unit("s")
+                .with_description("Unix timestamp of the last completed poll per watchlist.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        for wl in &guard.watchlists {
+                            if let Some(ts) = wl.poll.last_polled_at {
+                                observer.observe(
+                                    ts.timestamp(),
+                                    &[
+                                        KeyValue::new("watchlist_id", wl.id.to_string()),
+                                        KeyValue::new("title", wl.title.clone()),
+                                        KeyValue::new("tag", wl.tag.clone().unwrap_or_default()),
+                                    ],
+                                );
+                            }
+                        }
+                    }
+                })
+                .build()
+        };
+
+        let entries_total = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.entries.total")
+                .with_description("Number of stored feed entries by read status.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        let read_entries = guard.counts.total.saturating_sub(guard.counts.unread);
+                        observer.observe(guard.counts.unread, &[KeyValue::new("status", "unread")]);
+                        observer.observe(read_entries, &[KeyValue::new("status", "read")]);
+                    }
+                })
+                .build()
+        };
+
+        let entries_starred = {
+            let snap = Arc::clone(&db_snapshot);
+            meter
+                .u64_observable_gauge("blip.entries.starred")
+                .with_description("Number of starred feed entries.")
+                .with_callback(move |observer| {
+                    if let Ok(guard) = snap.read() {
+                        observer.observe(guard.counts.starred, &[]);
+                    }
+                })
+                .build()
+        };
+
+        Ok(Self {
             inner: Arc::new(MetricsInner {
-                poll_fetched: AtomicU64::new(0),
-                poll_not_modified: AtomicU64::new(0),
-                poll_errors: AtomicU64::new(0),
-                poll_entries_discovered: AtomicU64::new(0),
-                retention_pruned: AtomicU64::new(0),
-                poll_duration: Mutex::new(HistogramState::new(POLL_BUCKETS)),
-                http_duration: Mutex::new(HistogramState::new(HTTP_BUCKETS)),
-                dispatch_counts: Mutex::new(BTreeMap::new()),
-                http_requests: Mutex::new(BTreeMap::new()),
+                provider,
+                prometheus_registry,
+                db_snapshot,
+                poll_runs,
+                poll_entries_discovered,
+                retention_pruned_entries,
+                poll_duration,
+                dispatch_total,
+                http_requests,
+                http_duration,
+                _observable_gauges: vec![
+                    build_info,
+                    watchlists_total,
+                    watchlists_enabled,
+                    watchlists_failing,
+                    watchlist_consecutive_failures,
+                    entries_total,
+                    entries_starred,
+                ],
+                _observable_i64_gauges: vec![watchlist_last_poll_timestamp],
             }),
+        })
+    }
+
+    /// Registers this registry's underlying `SdkMeterProvider` as the process-wide OpenTelemetry
+    /// global meter provider.
+    pub fn install_global(&self) {
+        opentelemetry::global::set_meter_provider(self.inner.provider.clone());
+    }
+
+    /// Flushes and shuts down the underlying OpenTelemetry meter provider (important when OTLP
+    /// push export is enabled).
+    pub fn shutdown(&self) {
+        if let Err(err) = self.inner.provider.shutdown() {
+            tracing::warn!(error = %err, "failed to cleanly shut down OpenTelemetry meter provider");
         }
     }
 
     pub fn record_poll(&self, kind: PollOutcomeKind, duration: Duration, new_entries: u64) {
-        let counter = match kind {
-            PollOutcomeKind::Fetched => &self.inner.poll_fetched,
-            PollOutcomeKind::NotModified => &self.inner.poll_not_modified,
-            PollOutcomeKind::Error => &self.inner.poll_errors,
-        };
-        counter.fetch_add(1, Ordering::Relaxed);
-
+        let attrs = [KeyValue::new("outcome", kind.as_str())];
+        self.inner.poll_runs.add(1, &attrs);
         if new_entries > 0 {
-            self.inner
-                .poll_entries_discovered
-                .fetch_add(new_entries, Ordering::Relaxed);
+            self.inner.poll_entries_discovered.add(new_entries, &[]);
         }
-        if let Ok(mut hist) = self.inner.poll_duration.lock() {
-            hist.observe(duration.as_secs_f64());
-        }
+        self.inner
+            .poll_duration
+            .record(duration.as_secs_f64(), &attrs);
     }
 
     pub fn record_retention_pruned(&self, pruned: u64) {
         if pruned > 0 {
-            self.inner
-                .retention_pruned
-                .fetch_add(pruned, Ordering::Relaxed);
+            self.inner.retention_pruned_entries.add(pruned, &[]);
         }
     }
 
     pub fn record_dispatch(&self, target_id: &str, target_kind: &str, success: bool) {
         let outcome = if success { "success" } else { "error" };
-        if let Ok(mut map) = self.inner.dispatch_counts.lock() {
-            *map.entry((target_id.to_string(), target_kind.to_string(), outcome))
-                .or_insert(0) += 1;
-        }
+        self.inner.dispatch_total.add(
+            1,
+            &[
+                KeyValue::new("target_id", target_id.to_owned()),
+                KeyValue::new("target_kind", target_kind.to_owned()),
+                KeyValue::new("outcome", outcome),
+            ],
+        );
     }
 
     pub fn record_http_request(&self, method: &str, route: &str, status: u16, duration: Duration) {
-        if let Ok(mut map) = self.inner.http_requests.lock() {
-            *map.entry((method.to_string(), route.to_string(), status))
-                .or_insert(0) += 1;
-        }
-        if let Ok(mut hist) = self.inner.http_duration.lock() {
-            hist.observe(duration.as_secs_f64());
+        let attrs = [
+            KeyValue::new("method", method.to_owned()),
+            KeyValue::new("route", route.to_owned()),
+            KeyValue::new("status", status.to_string()),
+        ];
+        self.inner.http_requests.add(1, &attrs);
+        self.inner
+            .http_duration
+            .record(duration.as_secs_f64(), &attrs);
+    }
+
+    /// Updates the cached database state observed by OpenTelemetry `ObservableGauge` callbacks
+    /// (used for both Prometheus scrapes and periodic OTLP exports).
+    pub fn update_db_snapshot(
+        &self,
+        backend_name: &'static str,
+        watchlists: Vec<Watchlist>,
+        counts: EntryCounts,
+    ) {
+        if let Ok(mut guard) = self.inner.db_snapshot.write() {
+            guard.backend_name = Some(backend_name);
+            guard.watchlists = watchlists;
+            guard.counts = counts;
         }
     }
 
-    /// Renders all metrics in Prometheus text exposition format (`0.0.4`).
+    /// Refreshes the database gauge snapshot and renders all metrics in Prometheus text exposition
+    /// format (`0.0.4`).
     pub fn render_prometheus(
         &self,
-        backend_name: &str,
-        watchlists: &[Watchlist],
-        counts: &EntryCounts,
-    ) -> String {
-        let mut out = String::with_capacity(4096);
-
-        write_metric_header(
-            &mut out,
-            "blip_build_info",
-            "gauge",
-            "Build and runtime information for blip.",
-        );
-        let _ = writeln!(
-            out,
-            "blip_build_info{{version=\"{}\",database_backend=\"{}\"}} 1",
-            escape_label(env!("CARGO_PKG_VERSION")),
-            escape_label(backend_name),
-        );
-
-        let total_watchlists = watchlists.len();
-        let enabled_watchlists = watchlists.iter().filter(|w| w.enabled).count();
-        let failing_watchlists = watchlists
-            .iter()
-            .filter(|w| w.enabled && w.poll.consecutive_failures > 0)
-            .count();
-
-        write_scalar_metric(
-            &mut out,
-            "blip_watchlists_total",
-            "gauge",
-            "Total number of configured watchlists.",
-            total_watchlists,
-        );
-        write_scalar_metric(
-            &mut out,
-            "blip_watchlists_enabled",
-            "gauge",
-            "Number of enabled watchlists.",
-            enabled_watchlists,
-        );
-        write_scalar_metric(
-            &mut out,
-            "blip_watchlists_failing",
-            "gauge",
-            "Number of enabled watchlists currently in an error state.",
-            failing_watchlists,
-        );
-
-        if !watchlists.is_empty() {
-            write_metric_header(
-                &mut out,
-                "blip_watchlist_consecutive_failures",
-                "gauge",
-                "Consecutive poll failures per watchlist.",
-            );
-            for wl in watchlists {
-                write_watchlist_metric(
-                    &mut out,
-                    "blip_watchlist_consecutive_failures",
-                    wl,
-                    wl.poll.consecutive_failures,
-                );
-            }
-
-            let polled: Vec<&Watchlist> = watchlists
-                .iter()
-                .filter(|w| w.poll.last_polled_at.is_some())
-                .collect();
-            if !polled.is_empty() {
-                write_metric_header(
-                    &mut out,
-                    "blip_watchlist_last_poll_timestamp_seconds",
-                    "gauge",
-                    "Unix timestamp of the last completed poll per watchlist.",
-                );
-                for wl in polled {
-                    if let Some(ts) = wl.poll.last_polled_at {
-                        write_watchlist_metric(
-                            &mut out,
-                            "blip_watchlist_last_poll_timestamp_seconds",
-                            wl,
-                            ts.timestamp(),
-                        );
-                    }
-                }
-            }
-        }
-
-        let read_entries = counts.total.saturating_sub(counts.unread);
-        write_metric_header(
-            &mut out,
-            "blip_entries_total",
-            "gauge",
-            "Number of stored feed entries by read status.",
-        );
-        let _ = writeln!(
-            out,
-            "blip_entries_total{{status=\"unread\"}} {}",
-            counts.unread
-        );
-        let _ = writeln!(out, "blip_entries_total{{status=\"read\"}} {read_entries}");
-
-        write_scalar_metric(
-            &mut out,
-            "blip_entries_starred",
-            "gauge",
-            "Number of starred feed entries.",
-            counts.starred,
-        );
-
-        write_metric_header(
-            &mut out,
-            "blip_poll_runs_total",
-            "counter",
-            "Total feed poll attempts by outcome.",
-        );
-        for (kind, counter) in [
-            (PollOutcomeKind::Fetched, &self.inner.poll_fetched),
-            (PollOutcomeKind::NotModified, &self.inner.poll_not_modified),
-            (PollOutcomeKind::Error, &self.inner.poll_errors),
-        ] {
-            let _ = writeln!(
-                out,
-                "blip_poll_runs_total{{outcome=\"{}\"}} {}",
-                kind.as_str(),
-                counter.load(Ordering::Relaxed)
-            );
-        }
-
-        write_scalar_metric(
-            &mut out,
-            "blip_poll_entries_discovered_total",
-            "counter",
-            "Total new feed entries discovered across polls.",
-            self.inner.poll_entries_discovered.load(Ordering::Relaxed),
-        );
-        write_scalar_metric(
-            &mut out,
-            "blip_retention_pruned_entries_total",
-            "counter",
-            "Total excess read entries removed by window retention sweeps.",
-            self.inner.retention_pruned.load(Ordering::Relaxed),
-        );
-
-        if let Ok(hist) = self.inner.poll_duration.lock() {
-            write_histogram(
-                &mut out,
-                "blip_poll_duration_seconds",
-                "Feed poll fetch and parse duration in seconds.",
-                &hist,
-            );
-        }
-
-        write_metric_header(
-            &mut out,
-            "blip_dispatch_total",
-            "counter",
-            "Total download target dispatch attempts by target and outcome.",
-        );
-        if let Ok(map) = self.inner.dispatch_counts.lock() {
-            for ((target_id, target_kind, outcome), count) in map.iter() {
-                let _ = writeln!(
-                    out,
-                    "blip_dispatch_total{{target_id=\"{}\",target_kind=\"{}\",outcome=\"{}\"}} {count}",
-                    escape_label(target_id),
-                    escape_label(target_kind),
-                    outcome,
-                );
-            }
-        }
-
-        write_metric_header(
-            &mut out,
-            "blip_http_requests_total",
-            "counter",
-            "Total HTTP requests handled by method, route, and status.",
-        );
-        if let Ok(map) = self.inner.http_requests.lock() {
-            for ((method, route, status), count) in map.iter() {
-                let _ = writeln!(
-                    out,
-                    "blip_http_requests_total{{method=\"{}\",route=\"{}\",status=\"{status}\"}} {count}",
-                    escape_label(method),
-                    escape_label(route),
-                );
-            }
-        }
-
-        if let Ok(hist) = self.inner.http_duration.lock() {
-            write_histogram(
-                &mut out,
-                "blip_http_request_duration_seconds",
-                "HTTP request handling duration in seconds.",
-                &hist,
-            );
-        }
-
-        out
+        backend_name: &'static str,
+        watchlists: Vec<Watchlist>,
+        counts: EntryCounts,
+    ) -> anyhow::Result<String> {
+        self.update_db_snapshot(backend_name, watchlists, counts);
+        let metric_families = self.inner.prometheus_registry.gather();
+        let encoder = TextEncoder::new();
+        Ok(encoder.encode_to_string(&metric_families)?)
     }
-}
-
-fn write_metric_header(out: &mut String, name: &str, metric_type: &str, help: &str) {
-    let _ = writeln!(out, "# HELP {name} {help}");
-    let _ = writeln!(out, "# TYPE {name} {metric_type}");
-}
-
-fn write_scalar_metric(
-    out: &mut String,
-    name: &str,
-    metric_type: &str,
-    help: &str,
-    value: impl Display,
-) {
-    write_metric_header(out, name, metric_type, help);
-    let _ = writeln!(out, "{name} {value}");
-}
-
-fn write_watchlist_metric(out: &mut String, name: &str, wl: &Watchlist, value: impl Display) {
-    let tag = wl.tag.as_deref().unwrap_or("");
-    let _ = writeln!(
-        out,
-        "{name}{{watchlist_id=\"{}\",title=\"{}\",tag=\"{}\"}} {value}",
-        wl.id,
-        escape_label(&wl.title),
-        escape_label(tag),
-    );
-}
-
-fn write_histogram(out: &mut String, name: &str, help: &str, hist: &HistogramState) {
-    write_metric_header(out, name, "histogram", help);
-    for (bound, count) in &hist.buckets {
-        let _ = writeln!(out, "{name}_bucket{{le=\"{bound}\"}} {count}");
-    }
-    let _ = writeln!(out, "{name}_bucket{{le=\"+Inf\"}} {}", hist.count);
-    let _ = writeln!(out, "{name}_sum {}", hist.sum);
-    let _ = writeln!(out, "{name}_count {}", hist.count);
-}
-
-fn escape_label(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
