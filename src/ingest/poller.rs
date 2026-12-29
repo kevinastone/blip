@@ -6,7 +6,7 @@ use rand::RngExt;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 
-use super::feeds::{FeedFetcher, FetchError, FetchResult};
+use super::fetcher::{FeedFetcher, FetchError, FetchResult};
 use crate::config::{PollingConfig, RetentionConfig};
 use crate::domain::{PollOutcome, Watchlist};
 use crate::metrics::MetricsRegistry;

@@ -12,7 +12,6 @@ askama = "0.16"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 chrono = { version = "0.4", features = ["serde"] }
-feed-rs = "3.1"
 figment = { version = "0.11", features = ["env", "toml", "json"] }
 quick-xml = "0.43"
 rand = "0.10"
