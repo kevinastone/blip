@@ -21,7 +21,7 @@ use crate::domain::{
     PollInterval, UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
 };
 use crate::error::{AppError, AppResult};
-use crate::ingest::PollEvent;
+use crate::ingest::{CancelStream, PollEvent};
 use crate::service::AppService;
 
 pub fn router() -> Router<AppService> {
@@ -59,14 +59,20 @@ enum SsePollPayload {
 
 async fn events_stream(State(svc): State<AppService>) -> impl IntoResponse {
     let rx = svc.subscribe_poll_events();
+    let shutdown = CancelStream::new(svc.shutdown_token()).map(|()| None);
     let initial = tokio_stream::once(Ok(Event::default().comment("connected")));
-    let updates = BroadcastStream::new(rx).map(|msg| {
-        let payload = match msg {
-            Ok(event) => SsePollPayload::Completed(event),
-            Err(BroadcastStreamRecvError::Lagged(skipped)) => SsePollPayload::Lagged { skipped },
-        };
-        Event::default().event("polled").json_data(payload)
-    });
+    let updates = BroadcastStream::new(rx)
+        .map(|msg| {
+            let payload = match msg {
+                Ok(event) => SsePollPayload::Completed(event),
+                Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+                    SsePollPayload::Lagged { skipped }
+                }
+            };
+            Some(Event::default().event("polled").json_data(payload))
+        })
+        .merge(shutdown)
+        .map_while(|item| item);
     let sse = Sse::new(initial.chain(updates)).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))

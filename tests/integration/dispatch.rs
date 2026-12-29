@@ -3,7 +3,6 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -15,7 +14,8 @@ use blip::config::{
 };
 use blip::dispatch::Dispatcher;
 use blip::domain::{EntryFilter, HttpUrl, PayloadKind};
-use blip::ingest::{FeedFetcher, PollerHandle, poll_due_batch};
+use blip::ingest::{FeedFetcher, Poller, PollerHandle};
+use blip::metrics::MetricsRegistry;
 use blip::service::AppService;
 use blip::storage::Store;
 
@@ -147,12 +147,19 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
         .expect("connect sqlite");
     let fetcher = FeedFetcher::new(&cfg.http).expect("fetcher");
     let dispatcher = Dispatcher::new(&cfg.http, cfg.targets.clone()).expect("dispatcher");
-    let poller = PollerHandle::new();
+    let metrics = MetricsRegistry::new();
+    let poller = Poller::new(
+        store.clone(),
+        fetcher.clone(),
+        cfg.polling.clone(),
+        metrics.clone(),
+    );
     let service = AppService::new(
         store.clone(),
         fetcher.clone(),
         dispatcher,
-        poller,
+        PollerHandle::new(),
+        metrics,
         Arc::new(cfg.clone()),
     );
     let app = build_router(service);
@@ -178,10 +185,7 @@ async fn contextual_dispatch_sabnzbd_qbittorrent_and_webhook() {
         assert_eq!(resp.status(), StatusCode::CREATED);
     }
 
-    let sem = Arc::new(Semaphore::new(2));
-    poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
-        .await
-        .unwrap();
+    poller.poll_due_batch().await.unwrap();
 
     // Verify GET /api/v1/targets never leaks secrets and returns all 3 enabled targets
     let targets_resp = app

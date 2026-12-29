@@ -3,7 +3,6 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -15,7 +14,8 @@ use blip::domain::{
     CacheValidators, EntryContent, EntryFilter, EntryStatusFilter, HttpUrl, ParsedFeed,
     PayloadKind, PayloadUrl, PollOutcome, PollRecord, SecretFeedUrl, Summary, WatchlistSpec,
 };
-use blip::ingest::{FeedFetcher, PollerHandle, poll_due_batch};
+use blip::ingest::{FeedFetcher, Poller, PollerHandle};
+use blip::metrics::MetricsRegistry;
 use blip::service::AppService;
 use blip::storage::Store;
 
@@ -69,12 +69,19 @@ async fn run_end_to_end_for_database(db_url: &str) {
         .expect("connect sqlite");
     let fetcher = FeedFetcher::new(&cfg.http).expect("fetcher");
     let dispatcher = Dispatcher::new(&cfg.http, cfg.targets.clone()).expect("dispatcher");
-    let poller = PollerHandle::new();
+    let metrics = MetricsRegistry::new();
+    let poller = Poller::new(
+        store.clone(),
+        fetcher.clone(),
+        cfg.polling.clone(),
+        metrics.clone(),
+    );
     let service = AppService::new(
         store.clone(),
         fetcher.clone(),
         dispatcher,
-        poller,
+        PollerHandle::new(),
+        metrics,
         Arc::new(cfg.clone()),
     );
     let app = build_router(service);
@@ -121,10 +128,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert!(created_wl.get("etag").is_none());
 
     // 3. Run poller batch -> imports 2 entries and auto-discovers feed title
-    let sem = Arc::new(Semaphore::new(2));
-    let polled = poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
-        .await
-        .unwrap();
+    let polled = poller.poll_due_batch().await.unwrap();
     assert_eq!(polled, 1);
 
     let page = store.list_entries(&EntryFilter::default()).await.unwrap();
@@ -190,9 +194,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
 
     // Force next_poll_at to now and test 304 Not Modified first
     store.schedule_immediate_poll(Some(wl_id)).await.unwrap();
-    poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
-        .await
-        .unwrap();
+    poller.poll_due_batch().await.unwrap();
     assert_eq!(store.entry_counts().await.unwrap().unread, 1);
 
     // Mount fresh 200 OK mock without ETag match to force full XML re-parse after pruning
@@ -206,9 +208,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
         .await;
 
     store.schedule_immediate_poll(Some(wl_id)).await.unwrap();
-    poll_due_batch(&store, &fetcher, &cfg.polling, &sem)
-        .await
-        .unwrap();
+    poller.poll_due_batch().await.unwrap();
 
     // Still only 1 unread entry; pruned entry was NOT resurrected!
     let counts = store.entry_counts().await.unwrap();
@@ -390,4 +390,65 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
     );
     assert!(refreshed.is_read);
     assert!(refreshed.is_starred);
+}
+
+#[tokio::test]
+async fn poller_and_retention_workers_drain_in_flight_poll_on_graceful_shutdown() {
+    use blip::ingest::{RetentionWorker, WorkerSet};
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/slow-feed.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(80))
+                .set_body_raw(SAMPLE_TORZNAB_XML, "application/rss+xml"),
+        )
+        .mount(&mock_server)
+        .await;
+
+    let mut cfg = AppConfig::default();
+    cfg.database.url = "sqlite::memory:".to_string();
+    cfg.polling.enabled = true;
+    cfg.retention.enabled = true;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .unwrap();
+    store
+        .create_watchlist(
+            WatchlistSpec {
+                url: SecretFeedUrl::parse(&format!("{}/slow-feed.xml", mock_server.uri())).unwrap(),
+                title: Some("Slow Feed".parse().unwrap()),
+                tag: None,
+                poll_interval_secs: None,
+                enabled: true,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+
+    let fetcher = FeedFetcher::new(&cfg.http).unwrap();
+    let metrics = MetricsRegistry::new();
+
+    let shutdown = CancellationToken::new();
+    let workers = WorkerSet::new(shutdown.clone());
+    let handle =
+        Poller::new(store.clone(), fetcher, cfg.polling.clone(), metrics.clone()).spawn(&workers);
+    RetentionWorker::new(store.clone(), cfg.retention.clone(), metrics).spawn(&workers);
+
+    handle.trigger_now();
+    // Allow the spawned poller to start the slow HTTP fetch before cancelling shutdown.
+    tokio::time::sleep(Duration::from_millis(25)).await;
+
+    shutdown.cancel();
+    workers.wait(Duration::from_secs(2)).await;
+
+    // The in-flight poll finished persisting its 2 entries cleanly before workers.wait returned.
+    let counts = store.entry_counts().await.unwrap();
+    assert_eq!(counts.total, 2);
+    store.close().await;
 }
