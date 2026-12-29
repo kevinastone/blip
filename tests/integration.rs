@@ -976,14 +976,14 @@ async fn security_hardening_headers_csrf_masking_and_url_sanitization() {
     assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
     assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
     assert_eq!(headers.get("referrer-policy").unwrap(), "no-referrer");
-    assert!(
-        headers
-            .get("content-security-policy")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .contains("script-src 'self'")
-    );
+    let csp = headers
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("script-src 'self'"));
+    assert!(csp.contains("style-src 'self'"));
+    assert!(!csp.contains("unsafe-inline"));
 
     // 2. Cross-site mutating requests are rejected (Sec-Fetch-Site and Origin)
     let cross_site_resp = app
@@ -1721,4 +1721,236 @@ async fn run_window_retention_for_database(db_url: &str) {
     assert_eq!(fast_repoll_page.total_matching, 12);
     assert_eq!(fast_repoll_page.entries[0].guid, "fast-guid-1049");
     assert_eq!(fast_repoll_page.entries[0].seeders, Some(99));
+}
+
+#[tokio::test]
+async fn htmx_partials_and_strict_csp_render_without_inline_styles() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/preview.xml"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(SAMPLE_TORZNAB_XML, "application/rss+xml"),
+        )
+        .mount(&mock_server)
+        .await;
+
+    let mut cfg = AppConfig::default();
+    cfg.database.url = "sqlite::memory:".to_string();
+    cfg.polling.enabled = false;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .unwrap();
+    let wl = store
+        .create_watchlist(blip::storage::NewWatchlistRow {
+            title: "HTMX Test Feed".to_string(),
+            feed_url: SecretFeedUrl::parse(&format!("{}/preview.xml", mock_server.uri())).unwrap(),
+            site_url: None,
+            tag: Some("isos".to_string()),
+            poll_interval_secs: None,
+            enabled: true,
+            managed_by_config: false,
+        })
+        .await
+        .unwrap();
+
+    let now = Utc::now();
+    store
+        .record_poll_outcome(
+            wl.id,
+            blip::domain::PollOutcome::Success {
+                discovered_title: None,
+                site_url: None,
+                etag: None,
+                last_modified: None,
+                entries: vec![blip::domain::NewEntry {
+                    guid: "htmx-item-1".to_string(),
+                    title: "Ubuntu.26.04.LTS.ISO".to_string(),
+                    entry_url: HttpUrl::parse("https://example.org/ubuntu"),
+                    download_url: PayloadUrl::parse(
+                        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                    ),
+                    payload_kind: PayloadKind::Magnet,
+                    size_bytes: Some(2_147_483_648),
+                    seeders: Some(42),
+                    peers: Some(5),
+                    category: Some("Linux".to_string()),
+                    infohash: None,
+                    summary: SanitizedHtml::from_raw("<p>Clean ISO release</p>"),
+                    published_at: Some(now),
+                }],
+                polled_at: now,
+                next_poll_at: now,
+            },
+        )
+        .await
+        .unwrap();
+
+    let entry_id = store
+        .list_entries(&EntryFilter::default())
+        .await
+        .unwrap()
+        .entries[0]
+        .id;
+
+    let fetcher = FeedFetcher::new(&cfg.http).unwrap();
+    let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
+    let poller = PollerHandle::new();
+    let svc = AppService::new(store, fetcher, dispatcher, poller, Arc::new(cfg));
+    let app = build_router(svc);
+
+    // 1. Vendored htmx.min.js is served locally
+    let htmx_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/static/htmx.min.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(htmx_resp.status(), StatusCode::OK);
+    let htmx_body = htmx_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(htmx_body.len() > 20_000);
+
+    // 2. Full SSR pages contain zero inline `style="` attributes
+    for uri in ["/", &format!("/entries/{entry_id}"), "/watchlists"] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            !html.contains("style=\""),
+            "found inline style attribute in {uri}"
+        );
+        assert!(html.contains("/static/htmx.min.js"));
+    }
+
+    // 3. Toggle read partial returns updated row + OOB nav counts
+    let read_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/partials/entries/{entry_id}/toggle-read"))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("status=unread&view=list"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read_resp.status(), StatusCode::OK);
+    let read_html = String::from_utf8(
+        read_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(read_html.contains("is-read"));
+    assert!(read_html.contains(r#"id="nav-unread-count" hx-swap-oob="outerHTML">0<"#));
+
+    // 4. Toggle star partial on detail view returns detail shell + OOB starred count
+    let star_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/partials/entries/{entry_id}/toggle-star"))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("view=detail"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(star_resp.status(), StatusCode::OK);
+    let star_html = String::from_utf8(
+        star_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(star_html.contains(r#"id="entry-detail-shell""#));
+    assert!(star_html.contains("★ Starred"));
+    assert!(star_html.contains(r#"id="nav-starred-count" hx-swap-oob="outerHTML">1<"#));
+
+    // 5. Feed preview partial renders server-side HTML entries
+    let preview_url = format!("{}/preview.xml", mock_server.uri());
+    let encoded: String = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("feed_url", &preview_url)
+        .finish();
+    let preview_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/partials/watchlists/preview")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(encoded))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview_resp.status(), StatusCode::OK);
+    let preview_html = String::from_utf8(
+        preview_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(preview_html.contains("Knaben Search - Linux 2160p"));
+    assert!(preview_html.contains("Ubuntu.26.04.LTS.Desktop.amd64.ISO"));
+
+    // 6. Edit watchlist partial updates title and returns refreshed watchlists card
+    let edit_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/partials/watchlists/{}/edit", wl.id))
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "title=Renamed+Via+HTMX&tag=linux&poll_interval_secs=900",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edit_resp.status(), StatusCode::OK);
+    let edit_html = String::from_utf8(
+        edit_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(edit_html.contains(r#"id="watchlists-table-card""#));
+    assert!(edit_html.contains("Renamed Via HTMX"));
+    assert!(edit_html.contains("#linux"));
+    assert!(edit_html.contains("15m"));
 }

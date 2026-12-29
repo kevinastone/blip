@@ -54,17 +54,23 @@
   </form>
 
   {% if max_visible_id > 0 && has_unread_in_view %}
-  <button
-    type="button"
-    class="btn"
-    data-action="mark-visible-read"
-    data-before-id="{{ max_visible_id }}"
-    {% if selected_watchlist_id > 0 %}data-watchlist-id="{{ selected_watchlist_id }}"{% endif %}
-    {% if !selected_tag.is_empty() %}data-tag="{{ selected_tag }}"{% endif %}
-    {% if !query_val.is_empty() %}data-query="{{ query_val }}"{% endif %}
+  <form
+    hx-post="/partials/entries/mark-read"
+    hx-swap="none"
+    hx-disabled-elt="find button"
   >
-    ✓ Mark Matching Read
-  </button>
+    <input type="hidden" name="before_id" value="{{ max_visible_id }}">
+    {% if selected_watchlist_id > 0 %}
+    <input type="hidden" name="watchlist_id" value="{{ selected_watchlist_id }}">
+    {% endif %}
+    {% if !selected_tag.is_empty() %}
+    <input type="hidden" name="tag" value="{{ selected_tag }}">
+    {% endif %}
+    {% if !query_val.is_empty() %}
+    <input type="hidden" name="query" value="{{ query_val }}">
+    {% endif %}
+    <button type="submit" class="btn">✓ Mark Matching Read</button>
+  </form>
   {% endif %}
 </div>
 
@@ -85,104 +91,13 @@
 {% else %}
 <div class="entry-list">
   {% for item in entries %}
-  <article class="entry-row {% if item.is_read %}is-read{% endif %}" data-entry-id="{{ item.id }}">
-    <button
-      type="button"
-      class="star-btn {% if item.is_starred %}starred{% endif %}"
-      data-action="toggle-star"
-      title="Toggle star"
-      aria-label="Toggle star"
-    >{% if item.is_starred %}★{% else %}☆{% endif %}</button>
-
-    <div class="entry-main">
-      <div class="entry-title-line">
-        <a href="/entries/{{ item.id }}" class="entry-title">{{ item.title }}</a>
-      </div>
-
-      <div class="entry-meta">
-        {% let kind_slug = item.payload_kind.as_str() %}
-        <span class="badge badge-{{ kind_slug }}">{{ kind_slug|upper }}</span>
-
-        <a href="/?status={{ status_param }}&amp;watchlist_id={{ item.watchlist_id }}" class="badge badge-watchlist">
-          {{ item.watchlist_title }}
-        </a>
-
-        {% if let Some(tag) = &item.watchlist_tag %}
-        <a href="/?status={{ status_param }}&amp;tag={{ tag }}" class="badge badge-tag">
-          #{{ tag }}
-        </a>
-        {% endif %}
-
-        {% if let Some(size_label) = self::format_size(item.size_bytes) %}
-        <span class="meta-mono">{{ size_label }}</span>
-        {% endif %}
-
-        {% if let Some(swarm_label) = self::format_swarm(item.seeders, item.peers) %}
-        <span class="meta-mono swarm-good">{{ swarm_label }}</span>
-        {% endif %}
-
-        {% if let Some(category) = &item.category %}
-        <span>{{ category }}</span>
-        {% endif %}
-
-        {% let effective_ts = item.effective_time() %}
-        {% let age_iso = effective_ts.to_rfc3339() %}
-        <time datetime="{{ age_iso }}" data-time-format="tooltip" title="{{ age_iso }}">{{ self::format_relative_time(effective_ts) }}</time>
-      </div>
-    </div>
-
-    <div class="entry-actions">
-      {% for t in self.targets_for(item) %}
-      <button
-        type="button"
-        class="btn btn-sm btn-dispatch"
-        data-action="dispatch-entry"
-        data-target-id="{{ t.id }}"
-        title="Send to {{ t.name }}"
-      >→ {{ t.name }}</button>
-      {% endfor %}
-
-      {% if let Some(details_url) = &item.entry_url %}
-      <a
-        href="{{ details_url }}"
-        class="btn btn-sm"
-        data-original-link="true"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Open original article / release page"
-      >Original ↗</a>
-      {% endif %}
-
-      {% if let Some(download_url) = &item.download_url %}
-      <a
-        href="{{ download_url }}"
-        class="btn btn-sm"
-        data-action="copy-link"
-        data-copy-url="{{ download_url }}"
-        title="Left-click to copy {{ kind_slug|upper }} URL, or right-click as a link"
-      >Copy Link</a>
-      <a
-        href="{{ download_url }}"
-        class="btn btn-sm"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Open {{ kind_slug|upper }} link directly"
-      >{{ self::open_label(item.payload_kind) }} ↗</a>
-      {% endif %}
-
-      <button
-        type="button"
-        class="btn btn-sm"
-        data-action="toggle-read"
-      >{% if item.is_read %}Unread{% else %}Read{% endif %}</button>
-    </div>
-  </article>
+  {% include "partials/entry_row.html" %}
   {% endfor %}
 </div>
 
 <div class="pagination">
   <span>Showing {{ entries.len() }} of {{ total_matching }} entries</span>
-  <div style="display:flex; gap:8px;">
+  <div class="cluster">
     {% if has_prev %}
     <a href="{{ prev_url }}" class="btn btn-sm">← Previous</a>
     {% endif %}
