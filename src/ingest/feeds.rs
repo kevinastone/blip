@@ -9,13 +9,13 @@ use reqwest::header::{ACCEPT, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIF
 use serde::Serialize;
 
 use crate::config::HttpClientConfig;
-use crate::domain::{NewEntry, PayloadKind};
+use crate::domain::{HttpUrl, NewEntry, PayloadKind, PayloadUrl, SanitizedHtml};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ParsedFeed {
     pub title: Option<String>,
-    pub site_url: Option<String>,
+    pub site_url: Option<HttpUrl>,
     pub entries: Vec<NewEntry>,
 }
 
@@ -221,11 +221,8 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
     let site_url = feed
         .links
         .into_iter()
-        .find(|l| {
-            l.rel.as_deref() != Some("self")
-                && (l.href.starts_with("http://") || l.href.starts_with("https://"))
-        })
-        .map(|l| l.href);
+        .filter(|l| l.rel.as_deref() != Some("self"))
+        .find_map(|l| HttpUrl::parse(&l.href));
 
     let mut entries = Vec::with_capacity(feed.entries.len());
 
@@ -323,9 +320,7 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             &alternate_links,
             extra.and_then(|x| x.link.as_deref()),
         );
-        let download_url = raw_download_url
-            .as_deref()
-            .and_then(crate::domain::sanitize_download_url);
+        let download_url = raw_download_url.as_deref().and_then(PayloadUrl::parse);
         let payload_kind = if download_url.is_some() {
             raw_payload_kind
         } else {
@@ -341,11 +336,11 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             &alternate_links,
             extra.and_then(|x| x.comments.as_deref()),
             &item.id,
-            download_url.as_deref(),
+            download_url.as_ref().map(PayloadUrl::as_str),
             raw_summary.as_deref(),
         )
         .as_deref()
-        .and_then(crate::domain::sanitize_http_url);
+        .and_then(HttpUrl::parse);
 
         let size_bytes = attr_size.or_else(|| {
             enclosure_candidates
@@ -356,9 +351,9 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
         let guid = if !item.id.trim().is_empty() {
             item.id.trim().to_string()
         } else if let Some(ref dl) = download_url {
-            dl.clone()
+            dl.as_str().to_string()
         } else if let Some(ref eu) = entry_url {
-            eu.clone()
+            eu.as_str().to_string()
         } else {
             item_title.clone()
         };
@@ -368,10 +363,7 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             DateTime::from_timestamp(ts.as_second(), ts.subsec_nanosecond().max(0) as u32)
         });
 
-        let summary = raw_summary
-            .as_deref()
-            .map(sanitize_summary_html)
-            .filter(|s| !s.is_empty());
+        let summary = raw_summary.as_deref().and_then(SanitizedHtml::from_raw);
 
         entries.push(NewEntry {
             guid,
@@ -550,7 +542,10 @@ fn resolve_entry_details_url(
 }
 
 fn extract_first_web_url(raw: &str, download_url: Option<&str>) -> Option<String> {
-    let re = regex::Regex::new(r#"https?://[^\s"'<>()]+[^\s"'<>().,;:]"#).ok()?;
+    static WEB_URL_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = WEB_URL_RE.get_or_init(|| {
+        regex::Regex::new(r#"https?://[^\s"'<>()]+[^\s"'<>().,;:]"#).expect("valid web URL regex")
+    });
     for m in re.find_iter(raw) {
         let candidate = m.as_str();
         if Some(candidate) != download_url && classify_media_url_or_mime(candidate, None).is_none()
@@ -744,91 +739,4 @@ fn capture_link_or_enclosure_attrs(
     {
         cur.link = Some(u);
     }
-}
-
-const MAX_RAW_SUMMARY_BYTES: usize = 64 * 1024;
-
-/// Sanitizes feed description/content HTML with an explicit tag & URL-scheme allowlist.
-/// Strips scripts, event handlers, iframes, styles, and remote images (preventing tracker pixels),
-/// while preserving safe formatting tags and hardening links with `rel="noopener noreferrer"` and
-/// `target="_blank"`.
-pub fn sanitize_summary_html(raw: &str) -> String {
-    static SANITIZER: std::sync::OnceLock<ammonia::Builder<'static>> = std::sync::OnceLock::new();
-
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-
-    let bounded = truncate_utf8(trimmed, MAX_RAW_SUMMARY_BYTES);
-    let builder = SANITIZER.get_or_init(|| {
-        let mut b = ammonia::Builder::new();
-        b.tags(std::collections::HashSet::from([
-            "a",
-            "b",
-            "blockquote",
-            "br",
-            "code",
-            "dd",
-            "div",
-            "dl",
-            "dt",
-            "em",
-            "h1",
-            "h2",
-            "h3",
-            "h4",
-            "h5",
-            "h6",
-            "hr",
-            "i",
-            "li",
-            "ol",
-            "p",
-            "pre",
-            "s",
-            "small",
-            "span",
-            "strong",
-            "sub",
-            "sup",
-            "table",
-            "tbody",
-            "td",
-            "tfoot",
-            "th",
-            "thead",
-            "tr",
-            "u",
-            "ul",
-        ]))
-        .url_schemes(std::collections::HashSet::from(["http", "https", "magnet"]))
-        .link_rel(Some("noopener noreferrer"))
-        .set_tag_attribute_value("a", "target", "_blank");
-        b
-    });
-
-    let cleaned = builder.clean(bounded).to_string();
-    let cleaned = cleaned.trim();
-    if cleaned.is_empty() {
-        return String::new();
-    }
-
-    // Preserve line breaks for plain-text descriptions that contain no HTML tags
-    if !cleaned.contains('<') && cleaned.contains('\n') {
-        cleaned.replace("\r\n", "\n").replace('\n', "<br>")
-    } else {
-        cleaned.to_string()
-    }
-}
-
-fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
 }

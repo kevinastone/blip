@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::config::{DeclarativeTarget, HttpClientConfig, TargetKind};
 use crate::domain::{Entry, PayloadKind};
 use crate::error::{AppError, AppResult};
-use crate::feeds::{read_body_limited, redact_reqwest_err};
+use crate::ingest::{read_body_limited, redact_reqwest_err};
 
 const MAX_PROXY_PAYLOAD_BYTES: usize = 10 * 1024 * 1024;
 

@@ -6,11 +6,11 @@ use rand::RngExt;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 
+use super::feeds::{FeedFetcher, FetchError, FetchResult};
 use crate::config::{PollingConfig, RetentionConfig};
 use crate::domain::{PollOutcome, Watchlist};
-use crate::feeds::{FeedFetcher, FetchError, FetchResult};
 use crate::metrics::MetricsRegistry;
-use crate::store::Store;
+use crate::storage::Store;
 
 #[derive(Clone)]
 pub struct PollerHandle {
@@ -169,11 +169,11 @@ async fn poll_single_watchlist_with_metrics(
 ) {
     let started = Instant::now();
     let polled_at = Utc::now();
-    let base_interval = i64::from(wl.effective_poll_interval_secs.max(30));
+    let base_interval = i64::from(wl.effective_poll_interval_secs.as_secs());
 
     let res = fetcher
         .fetch(
-            &wl.feed_url,
+            wl.feed_url.expose_secret(),
             wl.etag.as_deref(),
             wl.last_modified.as_deref(),
         )
