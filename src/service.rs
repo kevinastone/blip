@@ -132,6 +132,16 @@ impl AppService {
     ) -> AppResult<Watchlist> {
         self.ensure_mutable_watchlists()?;
 
+        if input.modifies_config_fields() {
+            let existing = self.get_watchlist(id).await?;
+            if existing.managed_by_config {
+                return Err(AppError::Conflict(
+                    "watchlist is managed by declarative config; update it in your config file instead"
+                        .to_string(),
+                ));
+            }
+        }
+
         let updated = self.store.update_watchlist(id, input).await?;
         if updated.enabled {
             self.poller.trigger_now();

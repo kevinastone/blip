@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 
 {% block content %}
+{% let kind_slug = entry.payload_kind.as_str() %}
 <div class="toolbar">
   <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
     <a href="/" class="btn btn-sm">← Back to Unread</a>
@@ -9,7 +10,7 @@
     </a>
   </div>
   <div class="entry-actions entry-detail-actions" data-entry-id="{{ entry.id }}">
-    {% for t in entry.targets %}
+    {% for t in targets %}
     <button
       type="button"
       class="btn btn-sm btn-dispatch"
@@ -19,29 +20,29 @@
     >→ {{ t.name }}</button>
     {% endfor %}
 
-    {% if entry.has_details_url %}
+    {% if let Some(details_url) = &entry.entry_url %}
     <a
-      href="{{ entry.details_url }}"
+      href="{{ details_url }}"
       class="btn btn-sm btn-primary"
       target="_blank"
       rel="noopener noreferrer"
     >Original ↗</a>
     {% endif %}
 
-    {% if entry.has_download_url %}
+    {% if let Some(download_url) = &entry.download_url %}
     <a
-      href="{{ entry.download_url }}"
+      href="{{ download_url }}"
       class="btn btn-sm"
       data-action="copy-link"
-      data-copy-url="{{ entry.download_url }}"
-      title="Left-click to copy {{ entry.payload_badge }} URL, or right-click as a link"
+      data-copy-url="{{ download_url }}"
+      title="Left-click to copy {{ kind_slug|upper }} URL, or right-click as a link"
     >Copy Link</a>
     <a
-      href="{{ entry.download_url }}"
+      href="{{ download_url }}"
       class="btn btn-sm"
       target="_blank"
       rel="noopener noreferrer"
-    >{{ entry.open_label }} ↗</a>
+    >{{ self::open_label(entry.payload_kind) }} ↗</a>
     {% endif %}
 
     <button
@@ -60,65 +61,65 @@
 
 <article class="card entry-detail {% if entry.is_read %}is-read{% endif %}" data-entry-id="{{ entry.id }}">
   <h1 class="detail-title">
-    {% if entry.has_details_url %}
-    <a href="{{ entry.details_url }}" target="_blank" rel="noopener noreferrer">{{ entry.title }}</a>
+    {% if let Some(details_url) = &entry.entry_url %}
+    <a href="{{ details_url }}" target="_blank" rel="noopener noreferrer">{{ entry.title }}</a>
     {% else %}
     {{ entry.title }}
     {% endif %}
   </h1>
 
   <div class="entry-meta" style="margin-top:8px;">
-    <span class="badge {{ entry.payload_badge_class }}">{{ entry.payload_badge }}</span>
+    <span class="badge badge-{{ kind_slug }}">{{ kind_slug|upper }}</span>
     <a href="/?status=all&amp;watchlist_id={{ entry.watchlist_id }}" class="badge badge-watchlist">
       {{ entry.watchlist_title }}
     </a>
-    {% if !entry.watchlist_tag.is_empty() %}
-    <a href="/?status=all&amp;tag={{ entry.watchlist_tag }}" class="badge badge-tag">#{{ entry.watchlist_tag }}</a>
+    {% if let Some(tag) = &entry.watchlist_tag %}
+    <a href="/?status=all&amp;tag={{ tag }}" class="badge badge-tag">#{{ tag }}</a>
     {% endif %}
-    {% if !entry.size_label.is_empty() %}
-    <span class="meta-mono">{{ entry.size_label }}</span>
+    {% if let Some(size_label) = self::format_size(entry.size_bytes) %}
+    <span class="meta-mono">{{ size_label }}</span>
     {% endif %}
-    {% if !entry.swarm_label.is_empty() %}
-    <span class="meta-mono swarm-good">{{ entry.swarm_label }}</span>
+    {% if let Some(swarm_label) = self::format_swarm(entry.seeders, entry.peers) %}
+    <span class="meta-mono swarm-good">{{ swarm_label }}</span>
     {% endif %}
-    {% if !entry.category.is_empty() %}
-    <span>{{ entry.category }}</span>
+    {% if let Some(category) = &entry.category %}
+    <span>{{ category }}</span>
     {% endif %}
-    <span>{{ entry.age_label }}</span>
+    <span>{{ self::format_relative_time(&entry.effective_time()) }}</span>
   </div>
 
   <dl class="detail-kv">
-    {% if entry.has_details_url %}
+    {% if let Some(details_url) = &entry.entry_url %}
     <dt>Original</dt>
-    <dd><a href="{{ entry.details_url }}" target="_blank" rel="noopener noreferrer" class="detail-link">{{ entry.details_url }}</a></dd>
+    <dd><a href="{{ details_url }}" target="_blank" rel="noopener noreferrer" class="detail-link">{{ details_url }}</a></dd>
     {% endif %}
 
-    {% if entry.has_download_url %}
+    {% if let Some(download_url) = &entry.download_url %}
     <dt>Download</dt>
-    <dd><a href="{{ entry.download_url }}" target="_blank" rel="noopener noreferrer" class="detail-link">{{ entry.download_url }}</a></dd>
+    <dd><a href="{{ download_url }}" target="_blank" rel="noopener noreferrer" class="detail-link">{{ download_url }}</a></dd>
     {% endif %}
 
-    {% if !entry.infohash.is_empty() %}
+    {% if let Some(infohash) = &entry.infohash %}
     <dt>Infohash</dt>
-    <dd class="meta-mono">{{ entry.infohash }}</dd>
+    <dd class="meta-mono">{{ infohash }}</dd>
     {% endif %}
 
-    {% if !entry.published_rfc3339.is_empty() %}
+    {% if let Some(pub_dt) = entry.published_at %}
     <dt>Published</dt>
     <dd>
-      <time datetime="{{ entry.published_rfc3339 }}" data-time-format="full">{{ entry.published_human_utc }}</time>
+      <time datetime="{{ pub_dt.to_rfc3339() }}" data-time-format="full">{{ self::format_human_utc(pub_dt) }}</time>
     </dd>
     {% endif %}
 
     <dt>Discovered</dt>
     <dd>
-      <time datetime="{{ entry.discovered_rfc3339 }}" data-time-format="full">{{ entry.discovered_human_utc }}</time>
+      <time datetime="{{ entry.discovered_at.to_rfc3339() }}" data-time-format="full">{{ self::format_human_utc(entry.discovered_at) }}</time>
     </dd>
   </dl>
 
   <div class="detail-body">
-    {% if !entry.summary.is_empty() %}
-    <div class="detail-summary">{{ entry.summary|safe }}</div>
+    {% if let Some(summary) = &entry.summary %}
+    <div class="detail-summary">{{ summary|safe }}</div>
     {% else %}
     <p style="color: var(--text-muted); margin: 0;">No description or article body was provided in this RSS feed item.</p>
     {% endif %}

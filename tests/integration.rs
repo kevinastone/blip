@@ -1214,6 +1214,22 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
     let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
         .await
         .unwrap();
+    store
+        .reconcile_watchlists(
+            &[DeclarativeWatchlist {
+                url: "https://declarative.example/rss.xml".to_string(),
+                title: Some("Declarative Watchlist".to_string()),
+                site_url: None,
+                tag: Some("config".to_string()),
+                poll_interval_secs: None,
+                enabled: true,
+            }],
+            ReconcileMode::Merge,
+        )
+        .await
+        .unwrap();
+    let decl_id = store.list_watchlists().await.unwrap()[0].id;
+
     let fetcher = FeedFetcher::new(&cfg.http).unwrap();
     let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
     let poller = blip::ingest::PollerHandle::new();
@@ -1290,6 +1306,35 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
     assert!(updated["tag"].is_null());
     assert!(updated["poll_interval_secs"].is_null());
     assert_eq!(updated["effective_poll_interval_secs"], 1800);
+
+    // Declarative watchlists reject config-field mutations via PATCH, while allowing runtime pause/resume
+    let conflict_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/watchlists/{decl_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"title":"Attempted Drift"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_resp.status(), StatusCode::CONFLICT);
+
+    let pause_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/watchlists/{decl_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"enabled":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pause_resp.status(), StatusCode::OK);
 
     // Filtered entries view renders Unread/All toggle preserving watchlist_id and q
     let filtered_resp = app

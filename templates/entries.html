@@ -100,36 +100,39 @@
       </div>
 
       <div class="entry-meta">
-        <span class="badge {{ item.payload_badge_class }}">{{ item.payload_badge }}</span>
+        {% let kind_slug = item.payload_kind.as_str() %}
+        <span class="badge badge-{{ kind_slug }}">{{ kind_slug|upper }}</span>
 
         <a href="/?status={{ status_param }}&amp;watchlist_id={{ item.watchlist_id }}" class="badge badge-watchlist">
           {{ item.watchlist_title }}
         </a>
 
-        {% if !item.watchlist_tag.is_empty() %}
-        <a href="/?status={{ status_param }}&amp;tag={{ item.watchlist_tag }}" class="badge badge-tag">
-          #{{ item.watchlist_tag }}
+        {% if let Some(tag) = &item.watchlist_tag %}
+        <a href="/?status={{ status_param }}&amp;tag={{ tag }}" class="badge badge-tag">
+          #{{ tag }}
         </a>
         {% endif %}
 
-        {% if !item.size_label.is_empty() %}
-        <span class="meta-mono">{{ item.size_label }}</span>
+        {% if let Some(size_label) = self::format_size(item.size_bytes) %}
+        <span class="meta-mono">{{ size_label }}</span>
         {% endif %}
 
-        {% if !item.swarm_label.is_empty() %}
-        <span class="meta-mono swarm-good">{{ item.swarm_label }}</span>
+        {% if let Some(swarm_label) = self::format_swarm(item.seeders, item.peers) %}
+        <span class="meta-mono swarm-good">{{ swarm_label }}</span>
         {% endif %}
 
-        {% if !item.category.is_empty() %}
-        <span>{{ item.category }}</span>
+        {% if let Some(category) = &item.category %}
+        <span>{{ category }}</span>
         {% endif %}
 
-        <time datetime="{{ item.age_rfc3339 }}" data-time-format="tooltip" title="{{ item.age_rfc3339 }}">{{ item.age_label }}</time>
+        {% let effective_ts = item.effective_time() %}
+        {% let age_iso = effective_ts.to_rfc3339() %}
+        <time datetime="{{ age_iso }}" data-time-format="tooltip" title="{{ age_iso }}">{{ self::format_relative_time(effective_ts) }}</time>
       </div>
     </div>
 
     <div class="entry-actions">
-      {% for t in item.targets %}
+      {% for t in self.targets_for(item) %}
       <button
         type="button"
         class="btn btn-sm btn-dispatch"
@@ -139,9 +142,9 @@
       >→ {{ t.name }}</button>
       {% endfor %}
 
-      {% if item.has_details_url %}
+      {% if let Some(details_url) = &item.entry_url %}
       <a
-        href="{{ item.details_url }}"
+        href="{{ details_url }}"
         class="btn btn-sm"
         data-original-link="true"
         target="_blank"
@@ -150,21 +153,21 @@
       >Original ↗</a>
       {% endif %}
 
-      {% if item.has_download_url %}
+      {% if let Some(download_url) = &item.download_url %}
       <a
-        href="{{ item.download_url }}"
+        href="{{ download_url }}"
         class="btn btn-sm"
         data-action="copy-link"
-        data-copy-url="{{ item.download_url }}"
-        title="Left-click to copy {{ item.payload_badge }} URL, or right-click as a link"
+        data-copy-url="{{ download_url }}"
+        title="Left-click to copy {{ kind_slug|upper }} URL, or right-click as a link"
       >Copy Link</a>
       <a
-        href="{{ item.download_url }}"
+        href="{{ download_url }}"
         class="btn btn-sm"
         target="_blank"
         rel="noopener noreferrer"
-        title="Open {{ item.payload_badge }} link directly"
-      >{{ item.open_label }} ↗</a>
+        title="Open {{ kind_slug|upper }} link directly"
+      >{{ self::open_label(item.payload_kind) }} ↗</a>
       {% endif %}
 
       <button
