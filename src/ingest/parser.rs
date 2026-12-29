@@ -1,19 +1,10 @@
 use std::sync::OnceLock;
 
+use crate::domain::{EntryContent, HttpUrl, ParsedFeed, PayloadKind, PayloadUrl, SanitizedHtml};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
-use serde::Serialize;
-
-use crate::domain::{HttpUrl, NewEntry, PayloadKind, PayloadUrl, SanitizedHtml};
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ParsedFeed {
-    pub title: Option<String>,
-    pub site_url: Option<HttpUrl>,
-    pub entries: Vec<NewEntry>,
-}
 
 #[derive(Debug, Clone)]
 struct RawLink {
@@ -52,7 +43,7 @@ struct FeedXmlParser {
     seen_root: bool,
     feed_title: Option<String>,
     feed_site_url: Option<HttpUrl>,
-    entries: Vec<NewEntry>,
+    entries: Vec<EntryContent>,
     current_item: Option<(usize, RawItem)>,
     capture_depth: Option<usize>,
     text_buf: String,
@@ -222,7 +213,7 @@ impl FeedXmlParser {
         if self.current_item.as_ref().is_some_and(|(d, _)| *d == depth)
             && let Some((_, item)) = self.current_item.take()
         {
-            self.entries.push(item.into_new_entry());
+            self.entries.push(item.into_entry_content());
         }
 
         self.stack.pop();
@@ -290,7 +281,7 @@ fn commit_item_text(item: &mut RawItem, tag: &str, val: &str) {
 }
 
 impl RawItem {
-    fn into_new_entry(self) -> NewEntry {
+    fn into_entry_content(self) -> EntryContent {
         let title = self
             .title
             .as_deref()
@@ -331,7 +322,7 @@ impl RawItem {
             .or_else(|| entry_url.as_ref().map(|u| u.as_str().to_string()))
             .unwrap_or_else(|| title.clone());
 
-        NewEntry {
+        EntryContent {
             guid,
             title,
             entry_url,

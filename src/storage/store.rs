@@ -13,12 +13,13 @@ use sea_orm_migration::MigratorTrait;
 
 use super::entities::{entries, seen_guids, watchlists};
 use super::migrator::Migrator;
-use crate::config::{DatabaseConfig, DeclarativeWatchlist, ReconcileMode};
+use crate::config::{DatabaseConfig, ReconcileMode};
 use crate::domain::{
-    BulkMarkReadInput, Entry, EntryCounts, EntryFilter, EntryListPage, EntrySortOrder,
-    EntryStatusFilter, HttpUrl, NewEntry, PayloadKind, PayloadUrl, PollInterval, PollOutcome,
-    ReconcileReport, SanitizedHtml, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput,
-    Watchlist,
+    BulkMarkReadInput, CacheValidators, DueWatchlist, Entry, EntryContent, EntryCounts,
+    EntryFilter, EntryListPage, EntryScope, EntrySortOrder, EntryStatusFilter, HttpUrl, PageInfo,
+    PayloadKind, PayloadUrl, PollInterval, PollOutcome, PollRecord, ReconcileReport, SanitizedHtml,
+    SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistCounts,
+    WatchlistPollState, WatchlistRef, WatchlistSpec, clean_opt_str,
 };
 use crate::error::{AppError, AppResult};
 
@@ -31,18 +32,7 @@ const MIN_TOMBSTONE_WINDOW_PER_WATCHLIST: usize = 1000;
 #[derive(Clone)]
 pub struct Store {
     db: DatabaseConnection,
-    default_poll_interval_secs: i32,
-}
-
-#[derive(Debug, Clone)]
-pub struct NewWatchlistRow {
-    pub title: String,
-    pub feed_url: SecretFeedUrl,
-    pub site_url: Option<HttpUrl>,
-    pub tag: Option<String>,
-    pub poll_interval_secs: Option<PollInterval>,
-    pub enabled: bool,
-    pub managed_by_config: bool,
+    default_poll_interval: PollInterval,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,12 +44,6 @@ pub struct PruneReport {
 #[derive(Debug, FromQueryResult)]
 struct WatchlistCountAgg {
     watchlist_id: i64,
-    total_count: i64,
-    unread_count: i64,
-}
-
-#[derive(Debug, FromQueryResult)]
-struct SingleWatchlistCountAgg {
     total_count: i64,
     unread_count: i64,
 }
@@ -84,7 +68,7 @@ struct ExistingEntryDiffRow {
 impl Store {
     pub async fn connect_and_migrate(
         db_cfg: &DatabaseConfig,
-        default_poll_interval_secs: i32,
+        default_poll_interval: PollInterval,
     ) -> anyhow::Result<Self> {
         let mut opt = ConnectOptions::new(&db_cfg.url);
         let is_memory = db_cfg.url.contains(":memory:");
@@ -114,7 +98,7 @@ impl Store {
 
         Ok(Self {
             db,
-            default_poll_interval_secs,
+            default_poll_interval,
         })
     }
 
@@ -127,8 +111,8 @@ impl Store {
         }
     }
 
-    pub fn default_poll_interval_secs(&self) -> i32 {
-        self.default_poll_interval_secs
+    pub fn default_poll_interval(&self) -> PollInterval {
+        self.default_poll_interval
     }
 
     pub async fn ping(&self) -> AppResult<()> {
@@ -136,10 +120,10 @@ impl Store {
         Ok(())
     }
 
-    /// Reconciles declarative watchlists from config file into the database.
+    /// Reconciles declarative watchlists from config into the database.
     pub async fn reconcile_watchlists(
         &self,
-        declared: &[DeclarativeWatchlist],
+        declared: &[WatchlistSpec],
         mode: ReconcileMode,
     ) -> AppResult<ReconcileReport> {
         let mut report = ReconcileReport::default();
@@ -151,40 +135,35 @@ impl Store {
             .map(|m| (m.feed_url.clone(), m))
             .collect();
 
-        let mut declared_urls = HashSet::with_capacity(declared.len());
-
-        for item in declared {
-            let feed_url = normalize_url_str(&item.url);
-            declared_urls.insert(feed_url.clone());
-
-            let clean_tag = clean_opt_str(item.tag.as_deref());
-            let clean_site = clean_opt_str(item.site_url.as_deref());
-            let clean_title = clean_opt_str(item.title.as_deref());
+        for spec in declared {
+            let feed_url = spec.feed_url.expose_secret().to_string();
+            let desired_site = spec.site_url.as_ref().map(|u| u.as_str().to_string());
+            let desired_interval = spec.poll_interval_secs.map(PollInterval::as_secs);
 
             if let Some(found) = by_url.remove(&feed_url) {
                 let mut active: watchlists::ActiveModel = found.clone().into();
                 let mut changed = false;
 
-                if let Some(ref t) = clean_title
+                if let Some(ref t) = spec.title
                     && &found.title != t
                 {
                     active.title = Set(t.clone());
                     changed = true;
                 }
-                if clean_site.is_some() && found.site_url != clean_site {
-                    active.site_url = Set(clean_site);
+                if desired_site.is_some() && found.site_url != desired_site {
+                    active.site_url = Set(desired_site);
                     changed = true;
                 }
-                if found.tag != clean_tag {
-                    active.tag = Set(clean_tag);
+                if found.tag != spec.tag {
+                    active.tag = Set(spec.tag.clone());
                     changed = true;
                 }
-                if found.poll_interval_secs != item.poll_interval_secs {
-                    active.poll_interval_secs = Set(item.poll_interval_secs);
+                if found.poll_interval_secs != desired_interval {
+                    active.poll_interval_secs = Set(desired_interval);
                     changed = true;
                 }
-                if found.enabled != item.enabled {
-                    active.enabled = Set(item.enabled);
+                if found.enabled != spec.enabled {
+                    active.enabled = Set(spec.enabled);
                     changed = true;
                 }
                 if !found.managed_by_config {
@@ -197,25 +176,9 @@ impl Store {
                     report.updated += 1;
                 }
             } else {
-                let title = clean_title.unwrap_or_else(|| fallback_title_for_url(&feed_url));
-                let active = watchlists::ActiveModel {
-                    title: Set(title),
-                    feed_url: Set(feed_url),
-                    site_url: Set(clean_site),
-                    tag: Set(clean_tag),
-                    poll_interval_secs: Set(item.poll_interval_secs),
-                    enabled: Set(item.enabled),
-                    managed_by_config: Set(true),
-                    etag: Set(None),
-                    last_modified: Set(None),
-                    last_polled_at: Set(None),
-                    next_poll_at: Set(now),
-                    last_error: Set(None),
-                    consecutive_failures: Set(0),
-                    created_at: Set(now),
-                    ..Default::default()
-                };
-                active.insert(&self.db).await?;
+                new_watchlist_active_model(spec, true, now)
+                    .insert(&self.db)
+                    .await?;
                 report.created += 1;
             }
         }
@@ -249,12 +212,12 @@ impl Store {
             .all(&self.db)
             .await?;
 
-        let counts = self.watchlist_entry_counts().await?;
+        let counts = self.watchlist_entry_counts(None).await?;
         Ok(rows
             .into_iter()
             .map(|m| {
-                let (unread, total) = counts.get(&m.id).copied().unwrap_or((0, 0));
-                self.map_watchlist(m, unread, total)
+                let wl_counts = counts.get(&m.id).copied().unwrap_or_default();
+                self.map_watchlist(m, wl_counts)
             })
             .collect())
     }
@@ -281,63 +244,36 @@ impl Store {
         let Some(model) = watchlists::Entity::find_by_id(id).one(&self.db).await? else {
             return Ok(None);
         };
-        let agg = entries::Entity::find()
-            .select_only()
-            .column_as(entries::Column::Id.count(), "total_count")
-            .column_as(
-                Expr::cust("COUNT(CASE WHEN is_read = FALSE THEN 1 END)"),
-                "unread_count",
-            )
-            .filter(entries::Column::WatchlistId.eq(id))
-            .into_model::<SingleWatchlistCountAgg>()
-            .one(&self.db)
+        let counts = self
+            .watchlist_entry_counts(Some(id))
             .await?
-            .unwrap_or(SingleWatchlistCountAgg {
-                total_count: 0,
-                unread_count: 0,
-            });
+            .remove(&id)
+            .unwrap_or_default();
 
-        Ok(Some(self.map_watchlist(
-            model,
-            agg.unread_count,
-            agg.total_count,
-        )))
+        Ok(Some(self.map_watchlist(model, counts)))
     }
 
-    pub async fn create_watchlist(&self, row: NewWatchlistRow) -> AppResult<Watchlist> {
-        let feed_url = row.feed_url.expose_secret().to_string();
+    pub async fn create_watchlist(
+        &self,
+        spec: WatchlistSpec,
+        managed_by_config: bool,
+    ) -> AppResult<Watchlist> {
+        let feed_url = spec.feed_url.expose_secret();
         let existing = watchlists::Entity::find()
-            .filter(watchlists::Column::FeedUrl.eq(&feed_url))
+            .filter(watchlists::Column::FeedUrl.eq(feed_url))
             .one(&self.db)
             .await?;
         if existing.is_some() {
             return Err(AppError::Conflict(format!(
                 "watchlist with feed URL '{}' already exists",
-                row.feed_url.masked()
+                spec.feed_url.masked()
             )));
         }
 
-        let now = Utc::now();
-        let active = watchlists::ActiveModel {
-            title: Set(row.title),
-            feed_url: Set(feed_url),
-            site_url: Set(row.site_url.map(HttpUrl::into_inner)),
-            tag: Set(clean_opt_str(row.tag.as_deref())),
-            poll_interval_secs: Set(row.poll_interval_secs.map(PollInterval::as_secs)),
-            enabled: Set(row.enabled),
-            managed_by_config: Set(row.managed_by_config),
-            etag: Set(None),
-            last_modified: Set(None),
-            last_polled_at: Set(None),
-            next_poll_at: Set(now),
-            last_error: Set(None),
-            consecutive_failures: Set(0),
-            created_at: Set(now),
-            ..Default::default()
-        };
-
-        let model = active.insert(&self.db).await?;
-        Ok(self.map_watchlist(model, 0, 0))
+        let model = new_watchlist_active_model(&spec, managed_by_config, Utc::now())
+            .insert(&self.db)
+            .await?;
+        Ok(self.map_watchlist(model, WatchlistCounts::default()))
     }
 
     pub async fn update_watchlist(
@@ -353,16 +289,11 @@ impl Store {
         let mut active: watchlists::ActiveModel = model.clone().into();
 
         if let Some(title) = input.title {
-            let trimmed = title.trim();
-            if trimmed.is_empty() {
-                return Err(AppError::Validation("title cannot be empty".to_string()));
-            }
-            active.title = Set(trimmed.to_string());
+            active.title = Set(title);
         }
 
-        if let Some(feed_url) = input.feed_url {
-            let parsed = SecretFeedUrl::parse(&feed_url).map_err(AppError::Validation)?;
-            let normalized = parsed.expose_secret().to_string();
+        if let Some(parsed_url) = input.feed_url {
+            let normalized = parsed_url.expose_secret().to_string();
             if normalized != model.feed_url {
                 let conflict = watchlists::Entity::find()
                     .filter(watchlists::Column::FeedUrl.eq(&normalized))
@@ -382,35 +313,15 @@ impl Store {
         }
 
         if let Some(site_url) = input.site_url {
-            let validated = match site_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                Some(raw) => Some(
-                    HttpUrl::parse(raw)
-                        .ok_or_else(|| {
-                            AppError::Validation(
-                                "site_url must start with http:// or https://".to_string(),
-                            )
-                        })?
-                        .into_inner(),
-                ),
-                None => None,
-            };
-            active.site_url = Set(validated);
+            active.site_url = Set(site_url.map(HttpUrl::into_inner));
         }
 
         if let Some(tag) = input.tag {
-            active.tag = Set(clean_opt_str(tag.as_deref()));
+            active.tag = Set(tag);
         }
 
         if let Some(interval_opt) = input.poll_interval_secs {
-            let validated = match interval_opt {
-                Some(secs) => Some(
-                    PollInterval::try_new(secs)
-                        .map_err(AppError::Validation)?
-                        .as_secs(),
-                ),
-                None => None,
-            };
-            active.poll_interval_secs = Set(validated);
+            active.poll_interval_secs = Set(interval_opt.map(PollInterval::as_secs));
         }
 
         if let Some(enabled) = input.enabled {
@@ -435,7 +346,7 @@ impl Store {
         &self,
         now: DateTime<Utc>,
         limit: u64,
-    ) -> AppResult<Vec<Watchlist>> {
+    ) -> AppResult<Vec<DueWatchlist>> {
         let rows = watchlists::Entity::find()
             .filter(watchlists::Column::Enabled.eq(true))
             .filter(watchlists::Column::NextPollAt.lte(now))
@@ -446,7 +357,24 @@ impl Store {
 
         Ok(rows
             .into_iter()
-            .map(|m| self.map_watchlist(m, 0, 0))
+            .map(|m| {
+                let effective_poll_interval = m
+                    .poll_interval_secs
+                    .map(PollInterval::from_secs_clamped)
+                    .unwrap_or(self.default_poll_interval);
+
+                DueWatchlist {
+                    id: m.id,
+                    title: m.title,
+                    feed_url: SecretFeedUrl::from_stored(m.feed_url),
+                    effective_poll_interval,
+                    cache: CacheValidators {
+                        etag: m.etag,
+                        last_modified: m.last_modified,
+                    },
+                    consecutive_failures: m.consecutive_failures,
+                }
+            })
             .collect())
     }
 
@@ -463,12 +391,12 @@ impl Store {
         Ok(res.rows_affected)
     }
 
-    /// Records a poll result atomically, inserting genuinely new entries and tombstones
-    /// while refreshing live seeder/peer counts on already-seen entries.
+    /// Records a poll result atomically, batch-inserting genuinely new entries and tombstones
+    /// while diff-refreshing live seeder/peer/backfill metadata on already-seen entries.
     pub async fn record_poll_outcome(
         &self,
         watchlist_id: i64,
-        outcome: PollOutcome,
+        record: PollRecord,
     ) -> AppResult<usize> {
         let txn = self.db.begin().await?;
 
@@ -479,252 +407,231 @@ impl Store {
             return Ok(0);
         };
 
+        let polled_at = record.polled_at;
         let mut active: watchlists::ActiveModel = wl.clone().into();
-        let mut inserted_count = 0usize;
+        active.last_polled_at = Set(Some(polled_at));
+        active.next_poll_at = Set(record.next_poll_at);
 
-        match outcome {
-            PollOutcome::NotModified {
-                polled_at,
-                next_poll_at,
-            } => {
-                active.last_polled_at = Set(Some(polled_at));
-                active.next_poll_at = Set(next_poll_at);
+        let incoming_entries = match record.outcome {
+            PollOutcome::NotModified => {
                 active.last_error = Set(None);
                 active.consecutive_failures = Set(0);
-                active.update(&txn).await?;
+                None
             }
-            PollOutcome::Failure {
-                error,
-                polled_at,
-                next_poll_at,
-            } => {
-                active.last_polled_at = Set(Some(polled_at));
-                active.next_poll_at = Set(next_poll_at);
+            PollOutcome::Failed { error } => {
                 active.last_error = Set(Some(error));
                 active.consecutive_failures = Set(wl.consecutive_failures.saturating_add(1));
-                active.update(&txn).await?;
+                None
             }
-            PollOutcome::Success {
-                discovered_title,
-                site_url,
-                etag,
-                last_modified,
-                entries: incoming,
-                polled_at,
-                next_poll_at,
-            } => {
+            PollOutcome::Fetched { feed, cache } => {
                 if !wl.managed_by_config
-                    && let Some(ref disc) = discovered_title
+                    && let Some(disc) = clean_opt_str(feed.title.as_deref())
                 {
-                    let trimmed = disc.trim();
-                    if !trimmed.is_empty() && wl.title == fallback_title_for_url(&wl.feed_url) {
-                        active.title = Set(trimmed.to_string());
+                    let stored_url = SecretFeedUrl::from_stored(wl.feed_url.clone());
+                    if wl.title == stored_url.fallback_title() {
+                        active.title = Set(disc);
                     }
                 }
                 if wl.site_url.is_none()
-                    && let Some(site) = site_url
+                    && let Some(site) = feed.site_url
                 {
                     active.site_url = Set(Some(site.into_inner()));
                 }
-                active.etag = Set(etag);
-                active.last_modified = Set(last_modified);
-                active.last_polled_at = Set(Some(polled_at));
-                active.next_poll_at = Set(next_poll_at);
+                active.etag = Set(cache.etag);
+                active.last_modified = Set(cache.last_modified);
                 active.last_error = Set(None);
                 active.consecutive_failures = Set(0);
-                active.update(&txn).await?;
+                Some(feed.entries)
+            }
+        };
 
-                if !incoming.is_empty() {
-                    let mut batch_seen = HashSet::with_capacity(incoming.len());
-                    let unique_incoming: Vec<NewEntry> = incoming
-                        .into_iter()
-                        .filter(|item| batch_seen.insert(item.guid.clone()))
+        active.update(&txn).await?;
+
+        let mut inserted_count = 0usize;
+        if let Some(incoming) = incoming_entries
+            && !incoming.is_empty()
+        {
+            let mut batch_seen = HashSet::with_capacity(incoming.len());
+            let unique_incoming: Vec<EntryContent> = incoming
+                .into_iter()
+                .filter(|item| batch_seen.insert(item.guid.clone()))
+                .collect();
+
+            let all_guids: Vec<String> = unique_incoming.iter().map(|e| e.guid.clone()).collect();
+            let mut existing_seen: HashMap<String, DateTime<Utc>> =
+                HashMap::with_capacity(all_guids.len());
+
+            for chunk in all_guids.chunks(GUID_LOOKUP_CHUNK_SIZE) {
+                let rows: Vec<(String, DateTime<Utc>)> = seen_guids::Entity::find()
+                    .select_only()
+                    .column(seen_guids::Column::Guid)
+                    .column(seen_guids::Column::LastSeenAt)
+                    .filter(seen_guids::Column::WatchlistId.eq(watchlist_id))
+                    .filter(seen_guids::Column::Guid.is_in(chunk.iter().cloned()))
+                    .into_tuple()
+                    .all(&txn)
+                    .await?;
+                existing_seen.extend(rows);
+            }
+
+            let stale_cutoff = polled_at - TimeDelta::hours(TOMBSTONE_TOUCH_INTERVAL_HOURS);
+            let mut new_items = Vec::new();
+            let mut repoll_items = Vec::new();
+            let mut stale_seen_guids = Vec::new();
+
+            for item in unique_incoming {
+                if let Some(&last_seen) = existing_seen.get(&item.guid) {
+                    if last_seen < stale_cutoff {
+                        stale_seen_guids.push(item.guid.clone());
+                    }
+                    repoll_items.push(item);
+                } else {
+                    new_items.push(item);
+                }
+            }
+
+            if !new_items.is_empty() {
+                for chunk in new_items.chunks(TOMBSTONE_INSERT_CHUNK_SIZE) {
+                    let tombstones: Vec<seen_guids::ActiveModel> = chunk
+                        .iter()
+                        .map(|item| seen_guids::ActiveModel {
+                            watchlist_id: Set(watchlist_id),
+                            guid: Set(item.guid.clone()),
+                            first_seen_at: Set(polled_at),
+                            last_seen_at: Set(polled_at),
+                        })
                         .collect();
+                    seen_guids::Entity::insert_many(tombstones)
+                        .on_conflict_do_nothing_on([
+                            seen_guids::Column::WatchlistId,
+                            seen_guids::Column::Guid,
+                        ])
+                        .exec(&txn)
+                        .await?;
+                }
 
-                    let all_guids: Vec<String> =
-                        unique_incoming.iter().map(|e| e.guid.clone()).collect();
-                    let mut existing_seen: HashMap<String, DateTime<Utc>> =
-                        HashMap::with_capacity(all_guids.len());
+                inserted_count = new_items.len();
 
-                    for chunk in all_guids.chunks(GUID_LOOKUP_CHUNK_SIZE) {
-                        let rows: Vec<(String, DateTime<Utc>)> = seen_guids::Entity::find()
-                            .select_only()
-                            .column(seen_guids::Column::Guid)
-                            .column(seen_guids::Column::LastSeenAt)
-                            .filter(seen_guids::Column::WatchlistId.eq(watchlist_id))
-                            .filter(seen_guids::Column::Guid.is_in(chunk.iter().cloned()))
-                            .into_tuple()
-                            .all(&txn)
-                            .await?;
-                        existing_seen.extend(rows);
+                for chunk in new_items.chunks(ENTRY_INSERT_CHUNK_SIZE) {
+                    let entry_rows: Vec<entries::ActiveModel> = chunk
+                        .iter()
+                        .map(|item| {
+                            let sort_at = item.published_at.unwrap_or(polled_at);
+                            entries::ActiveModel {
+                                watchlist_id: Set(watchlist_id),
+                                guid: Set(item.guid.clone()),
+                                title: Set(item.title.clone()),
+                                entry_url: Set(item
+                                    .entry_url
+                                    .as_ref()
+                                    .map(|u| u.as_str().to_string())),
+                                download_url: Set(item
+                                    .download_url
+                                    .as_ref()
+                                    .map(|u| u.as_str().to_string())),
+                                payload_kind: Set(item.payload_kind.as_str().to_string()),
+                                size_bytes: Set(item.size_bytes),
+                                seeders: Set(item.seeders),
+                                peers: Set(item.peers),
+                                category: Set(item.category.clone()),
+                                infohash: Set(item.infohash.clone()),
+                                summary: Set(item.summary.as_ref().map(|s| s.as_str().to_string())),
+                                published_at: Set(item.published_at),
+                                discovered_at: Set(polled_at),
+                                sort_at: Set(sort_at),
+                                is_read: Set(false),
+                                is_starred: Set(false),
+                                ..Default::default()
+                            }
+                        })
+                        .collect();
+                    entries::Entity::insert_many(entry_rows)
+                        .on_conflict_do_nothing_on([
+                            entries::Column::WatchlistId,
+                            entries::Column::Guid,
+                        ])
+                        .exec(&txn)
+                        .await?;
+                }
+            }
+
+            // Coarsely refresh `last_seen_at` at most once per 24h so steady-state polls do zero tombstone writes
+            for chunk in stale_seen_guids.chunks(GUID_LOOKUP_CHUNK_SIZE) {
+                seen_guids::Entity::update_many()
+                    .col_expr(seen_guids::Column::LastSeenAt, Expr::value(polled_at))
+                    .filter(seen_guids::Column::WatchlistId.eq(watchlist_id))
+                    .filter(seen_guids::Column::Guid.is_in(chunk.iter().cloned()))
+                    .exec(&txn)
+                    .await?;
+            }
+
+            // Diff-guarded metadata refresh for active entries: zero UPDATEs when nothing changed
+            if !repoll_items.is_empty() {
+                let repoll_guids: Vec<String> =
+                    repoll_items.iter().map(|e| e.guid.clone()).collect();
+                let mut active_by_guid: HashMap<String, ExistingEntryDiffRow> =
+                    HashMap::with_capacity(repoll_guids.len());
+
+                for chunk in repoll_guids.chunks(GUID_LOOKUP_CHUNK_SIZE) {
+                    let rows: Vec<ExistingEntryDiffRow> = entries::Entity::find()
+                        .select_only()
+                        .column(entries::Column::Id)
+                        .column(entries::Column::Guid)
+                        .column(entries::Column::EntryUrl)
+                        .column(entries::Column::Seeders)
+                        .column(entries::Column::Peers)
+                        .column(entries::Column::Summary)
+                        .filter(entries::Column::WatchlistId.eq(watchlist_id))
+                        .filter(entries::Column::Guid.is_in(chunk.iter().cloned()))
+                        .into_model::<ExistingEntryDiffRow>()
+                        .all(&txn)
+                        .await?;
+                    for row in rows {
+                        active_by_guid.insert(row.guid.clone(), row);
+                    }
+                }
+
+                for item in repoll_items {
+                    let Some(existing) = active_by_guid.get(&item.guid) else {
+                        continue;
+                    };
+
+                    let next_seeders = item.seeders.filter(|&s| Some(s) != existing.seeders);
+                    let next_peers = item.peers.filter(|&p| Some(p) != existing.peers);
+                    let backfill_entry_url = if existing.entry_url.is_none() {
+                        item.entry_url.as_ref().map(|u| u.as_str().to_string())
+                    } else {
+                        None
+                    };
+                    let next_summary = item
+                        .summary
+                        .as_ref()
+                        .filter(|s| existing.summary.as_deref() != Some(s.as_str()))
+                        .map(|s| s.as_str().to_string());
+
+                    if next_seeders.is_none()
+                        && next_peers.is_none()
+                        && backfill_entry_url.is_none()
+                        && next_summary.is_none()
+                    {
+                        continue;
                     }
 
-                    let stale_cutoff = polled_at - TimeDelta::hours(TOMBSTONE_TOUCH_INTERVAL_HOURS);
-                    let mut new_items = Vec::new();
-                    let mut repoll_items = Vec::new();
-                    let mut stale_seen_guids = Vec::new();
-
-                    for item in unique_incoming {
-                        if let Some(&last_seen) = existing_seen.get(&item.guid) {
-                            if last_seen < stale_cutoff {
-                                stale_seen_guids.push(item.guid.clone());
-                            }
-                            repoll_items.push(item);
-                        } else {
-                            new_items.push(item);
-                        }
+                    let mut upd =
+                        entries::Entity::update_many().filter(entries::Column::Id.eq(existing.id));
+                    if let Some(s) = next_seeders {
+                        upd = upd.col_expr(entries::Column::Seeders, Expr::value(Some(s)));
                     }
-
-                    if !new_items.is_empty() {
-                        for chunk in new_items.chunks(TOMBSTONE_INSERT_CHUNK_SIZE) {
-                            let tombstones: Vec<seen_guids::ActiveModel> = chunk
-                                .iter()
-                                .map(|item| seen_guids::ActiveModel {
-                                    watchlist_id: Set(watchlist_id),
-                                    guid: Set(item.guid.clone()),
-                                    first_seen_at: Set(polled_at),
-                                    last_seen_at: Set(polled_at),
-                                })
-                                .collect();
-                            seen_guids::Entity::insert_many(tombstones)
-                                .on_conflict_do_nothing_on([
-                                    seen_guids::Column::WatchlistId,
-                                    seen_guids::Column::Guid,
-                                ])
-                                .exec(&txn)
-                                .await?;
-                        }
-
-                        inserted_count = new_items.len();
-
-                        for chunk in new_items.chunks(ENTRY_INSERT_CHUNK_SIZE) {
-                            let entry_rows: Vec<entries::ActiveModel> = chunk
-                                .iter()
-                                .map(|item| {
-                                    let sort_at = item.published_at.unwrap_or(polled_at);
-                                    entries::ActiveModel {
-                                        watchlist_id: Set(watchlist_id),
-                                        guid: Set(item.guid.clone()),
-                                        title: Set(item.title.clone()),
-                                        entry_url: Set(item
-                                            .entry_url
-                                            .as_ref()
-                                            .map(|u| u.as_str().to_string())),
-                                        download_url: Set(item
-                                            .download_url
-                                            .as_ref()
-                                            .map(|u| u.as_str().to_string())),
-                                        payload_kind: Set(item.payload_kind.as_str().to_string()),
-                                        size_bytes: Set(item.size_bytes),
-                                        seeders: Set(item.seeders),
-                                        peers: Set(item.peers),
-                                        category: Set(item.category.clone()),
-                                        infohash: Set(item.infohash.clone()),
-                                        summary: Set(item
-                                            .summary
-                                            .as_ref()
-                                            .map(|s| s.as_str().to_string())),
-                                        published_at: Set(item.published_at),
-                                        discovered_at: Set(polled_at),
-                                        sort_at: Set(sort_at),
-                                        is_read: Set(false),
-                                        is_starred: Set(false),
-                                        ..Default::default()
-                                    }
-                                })
-                                .collect();
-                            entries::Entity::insert_many(entry_rows)
-                                .on_conflict_do_nothing_on([
-                                    entries::Column::WatchlistId,
-                                    entries::Column::Guid,
-                                ])
-                                .exec(&txn)
-                                .await?;
-                        }
+                    if let Some(p) = next_peers {
+                        upd = upd.col_expr(entries::Column::Peers, Expr::value(Some(p)));
                     }
-
-                    // Coarsely refresh `last_seen_at` at most once per 24h so steady-state polls do zero tombstone writes
-                    for chunk in stale_seen_guids.chunks(GUID_LOOKUP_CHUNK_SIZE) {
-                        seen_guids::Entity::update_many()
-                            .col_expr(seen_guids::Column::LastSeenAt, Expr::value(polled_at))
-                            .filter(seen_guids::Column::WatchlistId.eq(watchlist_id))
-                            .filter(seen_guids::Column::Guid.is_in(chunk.iter().cloned()))
-                            .exec(&txn)
-                            .await?;
+                    if let Some(url) = backfill_entry_url {
+                        upd = upd.col_expr(entries::Column::EntryUrl, Expr::value(Some(url)));
                     }
-
-                    // Diff-guarded metadata refresh for active entries: zero UPDATEs when nothing changed
-                    if !repoll_items.is_empty() {
-                        let repoll_guids: Vec<String> =
-                            repoll_items.iter().map(|e| e.guid.clone()).collect();
-                        let mut active_by_guid: HashMap<String, ExistingEntryDiffRow> =
-                            HashMap::with_capacity(repoll_guids.len());
-
-                        for chunk in repoll_guids.chunks(GUID_LOOKUP_CHUNK_SIZE) {
-                            let rows: Vec<ExistingEntryDiffRow> = entries::Entity::find()
-                                .select_only()
-                                .column(entries::Column::Id)
-                                .column(entries::Column::Guid)
-                                .column(entries::Column::EntryUrl)
-                                .column(entries::Column::Seeders)
-                                .column(entries::Column::Peers)
-                                .column(entries::Column::Summary)
-                                .filter(entries::Column::WatchlistId.eq(watchlist_id))
-                                .filter(entries::Column::Guid.is_in(chunk.iter().cloned()))
-                                .into_model::<ExistingEntryDiffRow>()
-                                .all(&txn)
-                                .await?;
-                            for row in rows {
-                                active_by_guid.insert(row.guid.clone(), row);
-                            }
-                        }
-
-                        for item in repoll_items {
-                            let Some(existing) = active_by_guid.get(&item.guid) else {
-                                continue;
-                            };
-
-                            let next_seeders =
-                                item.seeders.filter(|&s| Some(s) != existing.seeders);
-                            let next_peers = item.peers.filter(|&p| Some(p) != existing.peers);
-                            let backfill_entry_url = if existing.entry_url.is_none() {
-                                item.entry_url.as_ref().map(|u| u.as_str().to_string())
-                            } else {
-                                None
-                            };
-                            let next_summary = item
-                                .summary
-                                .as_ref()
-                                .filter(|s| existing.summary.as_deref() != Some(s.as_str()))
-                                .map(|s| s.as_str().to_string());
-
-                            if next_seeders.is_none()
-                                && next_peers.is_none()
-                                && backfill_entry_url.is_none()
-                                && next_summary.is_none()
-                            {
-                                continue;
-                            }
-
-                            let mut upd = entries::Entity::update_many()
-                                .filter(entries::Column::Id.eq(existing.id));
-                            if let Some(s) = next_seeders {
-                                upd = upd.col_expr(entries::Column::Seeders, Expr::value(Some(s)));
-                            }
-                            if let Some(p) = next_peers {
-                                upd = upd.col_expr(entries::Column::Peers, Expr::value(Some(p)));
-                            }
-                            if let Some(url) = backfill_entry_url {
-                                upd =
-                                    upd.col_expr(entries::Column::EntryUrl, Expr::value(Some(url)));
-                            }
-                            if let Some(summary) = next_summary {
-                                upd = upd
-                                    .col_expr(entries::Column::Summary, Expr::value(Some(summary)));
-                            }
-                            upd.exec(&txn).await?;
-                        }
+                    if let Some(summary) = next_summary {
+                        upd = upd.col_expr(entries::Column::Summary, Expr::value(Some(summary)));
                     }
+                    upd.exec(&txn).await?;
                 }
             }
         }
@@ -734,8 +641,6 @@ impl Store {
     }
 
     pub async fn list_entries(&self, filter: &EntryFilter) -> AppResult<EntryListPage> {
-        let limit = filter.limit.clamp(1, 500);
-        let offset = filter.offset;
         let cond = entry_filter_condition(filter);
 
         let base_query = entries::Entity::find()
@@ -760,8 +665,8 @@ impl Store {
         };
 
         let rows = ordered_query
-            .limit(limit)
-            .offset(offset)
+            .limit(filter.page.limit)
+            .offset(filter.page.offset)
             .all(&self.db)
             .await?;
 
@@ -774,10 +679,8 @@ impl Store {
 
         Ok(EntryListPage {
             entries,
-            total_matching,
+            pagination: PageInfo::from_pagination(filter.page, total_matching),
             counts,
-            limit,
-            offset,
         })
     }
 
@@ -819,12 +722,7 @@ impl Store {
             }
             cond = cond.add(entries::Column::Id.is_in(ids.clone()));
         }
-        cond = add_common_entry_predicates(
-            cond,
-            input.watchlist_id,
-            input.tag.as_deref(),
-            input.query.as_deref(),
-        );
+        cond = add_common_entry_predicates(cond, &input.scope);
         if let Some(before_id) = input.before_id {
             cond = cond.add(entries::Column::Id.lte(before_id));
         }
@@ -942,15 +840,24 @@ impl Store {
         })
     }
 
-    async fn watchlist_entry_counts(&self) -> Result<HashMap<i64, (i64, i64)>, DbErr> {
-        let aggs: Vec<WatchlistCountAgg> = entries::Entity::find()
+    async fn watchlist_entry_counts(
+        &self,
+        watchlist_id: Option<i64>,
+    ) -> Result<HashMap<i64, WatchlistCounts>, DbErr> {
+        let mut query = entries::Entity::find()
             .select_only()
             .column(entries::Column::WatchlistId)
             .column_as(entries::Column::Id.count(), "total_count")
             .column_as(
                 Expr::cust("COUNT(CASE WHEN is_read = FALSE THEN 1 END)"),
                 "unread_count",
-            )
+            );
+
+        if let Some(id) = watchlist_id {
+            query = query.filter(entries::Column::WatchlistId.eq(id));
+        }
+
+        let aggs: Vec<WatchlistCountAgg> = query
             .group_by(entries::Column::WatchlistId)
             .into_model::<WatchlistCountAgg>()
             .all(&self.db)
@@ -958,19 +865,21 @@ impl Store {
 
         Ok(aggs
             .into_iter()
-            .map(|a| (a.watchlist_id, (a.unread_count, a.total_count)))
+            .map(|a| {
+                (
+                    a.watchlist_id,
+                    WatchlistCounts {
+                        unread: u64::try_from(a.unread_count).unwrap_or(0),
+                        total: u64::try_from(a.total_count).unwrap_or(0),
+                    },
+                )
+            })
             .collect())
     }
 
-    fn map_watchlist(
-        &self,
-        m: watchlists::Model,
-        unread_count: i64,
-        total_count: i64,
-    ) -> Watchlist {
+    fn map_watchlist(&self, m: watchlists::Model, counts: WatchlistCounts) -> Watchlist {
         let poll_interval_secs = m.poll_interval_secs.map(PollInterval::from_secs_clamped);
-        let effective_poll_interval_secs = poll_interval_secs
-            .unwrap_or_else(|| PollInterval::from_secs_clamped(self.default_poll_interval_secs));
+        let effective_poll_interval_secs = poll_interval_secs.unwrap_or(self.default_poll_interval);
 
         Watchlist {
             id: m.id,
@@ -982,16 +891,39 @@ impl Store {
             effective_poll_interval_secs,
             enabled: m.enabled,
             managed_by_config: m.managed_by_config,
-            etag: m.etag,
-            last_modified: m.last_modified,
-            last_polled_at: m.last_polled_at,
-            next_poll_at: m.next_poll_at,
-            last_error: m.last_error,
-            consecutive_failures: m.consecutive_failures,
             created_at: m.created_at,
-            unread_count,
-            total_count,
+            poll: WatchlistPollState {
+                last_polled_at: m.last_polled_at,
+                next_poll_at: m.next_poll_at,
+                last_error: m.last_error,
+                consecutive_failures: m.consecutive_failures,
+            },
+            counts,
         }
+    }
+}
+
+fn new_watchlist_active_model(
+    spec: &WatchlistSpec,
+    managed_by_config: bool,
+    now: DateTime<Utc>,
+) -> watchlists::ActiveModel {
+    watchlists::ActiveModel {
+        title: Set(spec.resolved_title()),
+        feed_url: Set(spec.feed_url.expose_secret().to_string()),
+        site_url: Set(spec.site_url.as_ref().map(|u| u.as_str().to_string())),
+        tag: Set(spec.tag.clone()),
+        poll_interval_secs: Set(spec.poll_interval_secs.map(PollInterval::as_secs)),
+        enabled: Set(spec.enabled),
+        managed_by_config: Set(managed_by_config),
+        etag: Set(None),
+        last_modified: Set(None),
+        last_polled_at: Set(None),
+        next_poll_at: Set(now),
+        last_error: Set(None),
+        consecutive_failures: Set(0),
+        created_at: Set(now),
+        ..Default::default()
     }
 }
 
@@ -1009,33 +941,26 @@ fn entry_filter_condition(filter: &EntryFilter) -> Condition {
     if filter.starred_only {
         cond = cond.add(entries::Column::IsStarred.eq(true));
     }
-    add_common_entry_predicates(
-        cond,
-        filter.watchlist_id,
-        filter.tag.as_deref(),
-        filter.query.as_deref(),
-    )
+    add_common_entry_predicates(cond, &filter.scope)
 }
 
-fn add_common_entry_predicates(
-    mut cond: Condition,
-    watchlist_id: Option<i64>,
-    tag: Option<&str>,
-    query: Option<&str>,
-) -> Condition {
-    if let Some(wl_id) = watchlist_id {
+fn add_common_entry_predicates(mut cond: Condition, scope: &EntryScope) -> Condition {
+    if let Some(wl_id) = scope.watchlist_id {
         cond = cond.add(entries::Column::WatchlistId.eq(wl_id));
     }
-    if let Some(trimmed) = tag.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ref tag) = scope.tag {
         let subq = Query::select()
             .column(watchlists::Column::Id)
             .from(watchlists::Entity)
-            .and_where(ExprTrait::eq(Expr::col(watchlists::Column::Tag), trimmed))
+            .and_where(ExprTrait::eq(
+                Expr::col(watchlists::Column::Tag),
+                tag.as_str(),
+            ))
             .to_owned();
         cond = cond.add(entries::Column::WatchlistId.in_subquery(subq));
     }
-    if let Some(trimmed) = query.map(str::trim).filter(|s| !s.is_empty()) {
-        let pattern = format!("%{}%", trimmed.to_lowercase());
+    if let Some(ref q) = scope.q {
+        let pattern = format!("%{}%", q.to_lowercase());
         cond = cond.add(
             Expr::expr(Func::lower(Expr::col((
                 entries::Entity,
@@ -1050,45 +975,27 @@ fn add_common_entry_predicates(
 fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
     Entry {
         id: e.id,
-        watchlist_id: e.watchlist_id,
-        watchlist_title: wl.title.clone(),
-        watchlist_tag: wl.tag.clone(),
-        guid: e.guid,
-        title: e.title,
-        entry_url: e.entry_url.as_deref().and_then(HttpUrl::parse),
-        download_url: e.download_url.as_deref().and_then(PayloadUrl::parse),
-        payload_kind: PayloadKind::from_db(&e.payload_kind),
-        size_bytes: e.size_bytes,
-        seeders: e.seeders,
-        peers: e.peers,
-        category: e.category,
-        infohash: e.infohash,
-        summary: e.summary.and_then(SanitizedHtml::from_stored),
-        published_at: e.published_at,
+        watchlist: WatchlistRef {
+            id: e.watchlist_id,
+            title: wl.title.clone(),
+            tag: wl.tag.clone(),
+        },
+        content: EntryContent {
+            guid: e.guid,
+            title: e.title,
+            entry_url: e.entry_url.as_deref().and_then(HttpUrl::parse),
+            download_url: e.download_url.as_deref().and_then(PayloadUrl::parse),
+            payload_kind: PayloadKind::from_db(&e.payload_kind),
+            size_bytes: e.size_bytes,
+            seeders: e.seeders,
+            peers: e.peers,
+            category: e.category,
+            infohash: e.infohash,
+            summary: e.summary.and_then(SanitizedHtml::from_stored),
+            published_at: e.published_at,
+        },
         discovered_at: e.discovered_at,
         is_read: e.is_read,
         is_starred: e.is_starred,
     }
-}
-
-pub fn normalize_url_str(raw: &str) -> String {
-    let trimmed = raw.trim();
-    url::Url::parse(trimmed)
-        .map(Into::into)
-        .unwrap_or_else(|_| trimmed.to_string())
-}
-
-pub fn fallback_title_for_url(raw: &str) -> String {
-    if let Ok(parsed) = url::Url::parse(raw)
-        && let Some(host) = parsed.host_str()
-    {
-        return host.to_string();
-    }
-    raw.to_string()
-}
-
-fn clean_opt_str(val: Option<&str>) -> Option<String> {
-    val.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
 }

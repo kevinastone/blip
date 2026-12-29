@@ -1,17 +1,19 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::config::ReconcileMode;
 use crate::dispatch::{DispatchReceipt, TargetSummary};
 use crate::domain::{
-    BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntryListPage,
-    EntrySortOrder, EntryStatusFilter, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
+    BulkMarkReadInput, EntriesQuery, Entry, EntryCounts, EntryListPage, EntrySortOrder, ParsedFeed,
+    PollInterval, UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
 };
-use crate::error::AppResult;
-use crate::ingest::ParsedFeed;
+use crate::error::{AppError, AppResult};
 use crate::service::AppService;
 
 pub fn router() -> Router<AppService> {
@@ -41,6 +43,43 @@ pub fn router() -> Router<AppService> {
         .route("/api/v1/entries/{id}/dispatch", post(dispatch_entry))
 }
 
+/// JSON request extractor that maps Serde/domain newtype validation failures into
+/// `400 Bad Request` structured [`AppError::Validation`] JSON responses.
+struct AppJson<T>(T);
+
+impl<S, T> FromRequest<S> for AppJson<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(val)) => Ok(Self(val)),
+            Err(JsonRejection::JsonDataError(err)) => Err(AppError::Validation(err.body_text())),
+            Err(JsonRejection::JsonSyntaxError(err)) => Err(AppError::Validation(err.body_text())),
+            Err(other) => Err(AppError::Validation(other.body_text())),
+        }
+    }
+}
+
+/// Generic envelope attaching live [`EntryCounts`] to mutation responses so UI pills update in one round-trip.
+#[derive(Serialize)]
+struct WithCounts<T> {
+    #[serde(flatten)]
+    payload: T,
+    counts: EntryCounts,
+}
+
+async fn respond_with_counts<T: Serialize>(
+    svc: &AppService,
+    payload: T,
+) -> AppResult<Json<WithCounts<T>>> {
+    let counts = svc.entry_counts().await?;
+    Ok(Json(WithCounts { payload, counts }))
+}
+
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
@@ -53,14 +92,25 @@ struct ReadyResponse {
 }
 
 #[derive(Serialize)]
+struct PollingStatus {
+    enabled: bool,
+    default_interval_secs: PollInterval,
+}
+
+#[derive(Serialize)]
+struct RetentionStatus {
+    enabled: bool,
+    max_entries_per_watchlist: usize,
+}
+
+#[derive(Serialize)]
 struct StatusResponse {
     version: &'static str,
     database_backend: &'static str,
-    reconcile_mode: &'static str,
-    default_sort: &'static str,
-    polling_enabled: bool,
-    default_poll_interval_secs: i32,
-    retention_max_entries_per_watchlist: Option<usize>,
+    reconcile_mode: ReconcileMode,
+    default_sort: EntrySortOrder,
+    polling: PollingStatus,
+    retention: RetentionStatus,
     watchlist_count: usize,
     counts: EntryCounts,
 }
@@ -106,14 +156,16 @@ async fn status(State(svc): State<AppService>) -> AppResult<Json<StatusResponse>
     Ok(Json(StatusResponse {
         version: env!("CARGO_PKG_VERSION"),
         database_backend: svc.backend_name(),
-        reconcile_mode: cfg.reconcile.mode.as_str(),
-        default_sort: cfg.ui.default_sort.as_str(),
-        polling_enabled: cfg.polling.enabled,
-        default_poll_interval_secs: cfg.polling.default_interval_secs,
-        retention_max_entries_per_watchlist: cfg
-            .retention
-            .enabled
-            .then_some(cfg.retention.max_entries_per_watchlist),
+        reconcile_mode: cfg.reconcile.mode,
+        default_sort: cfg.ui.default_sort,
+        polling: PollingStatus {
+            enabled: cfg.polling.enabled,
+            default_interval_secs: cfg.polling.default_interval_secs,
+        },
+        retention: RetentionStatus {
+            enabled: cfg.retention.enabled,
+            max_entries_per_watchlist: cfg.retention.max_entries_per_watchlist,
+        },
         watchlist_count: watchlists.len(),
         counts,
     }))
@@ -139,20 +191,21 @@ async fn get_watchlist(
 
 async fn create_watchlist(
     State(svc): State<AppService>,
-    Json(input): Json<CreateWatchlistInput>,
+    AppJson(spec): AppJson<WatchlistSpec>,
 ) -> AppResult<(StatusCode, Json<Watchlist>)> {
-    let created = svc.create_watchlist(input).await?;
+    let created = svc.create_watchlist(spec).await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
 #[derive(Deserialize)]
 struct PreviewRequest {
+    #[serde(alias = "url")]
     feed_url: String,
 }
 
 async fn preview_watchlist(
     State(svc): State<AppService>,
-    Json(req): Json<PreviewRequest>,
+    AppJson(req): AppJson<PreviewRequest>,
 ) -> AppResult<Json<ParsedFeed>> {
     let mut parsed = svc.preview_feed(&req.feed_url).await?;
     parsed.entries.truncate(25);
@@ -162,7 +215,7 @@ async fn preview_watchlist(
 async fn update_watchlist(
     State(svc): State<AppService>,
     Path(id): Path<i64>,
-    Json(input): Json<UpdateWatchlistInput>,
+    AppJson(input): AppJson<UpdateWatchlistInput>,
 ) -> AppResult<Json<Watchlist>> {
     let updated = svc.update_watchlist(id, input).await?;
     Ok(Json(updated))
@@ -194,39 +247,12 @@ async fn refresh_all_watchlists(State(svc): State<AppService>) -> AppResult<Json
     Ok(Json(RefreshResponse { queued }))
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct EntriesQueryParams {
-    pub status: Option<String>,
-    pub starred: Option<bool>,
-    pub watchlist_id: Option<i64>,
-    pub tag: Option<String>,
-    pub q: Option<String>,
-    pub sort: Option<String>,
-    pub limit: Option<u64>,
-    pub offset: Option<u64>,
-}
-
-impl EntriesQueryParams {
-    pub fn into_filter(self, default_sort: EntrySortOrder) -> EntryFilter {
-        EntryFilter {
-            status: EntryStatusFilter::from_param(self.status.as_deref()),
-            starred_only: self.starred.unwrap_or(false),
-            watchlist_id: self.watchlist_id,
-            tag: self.tag.filter(|s| !s.trim().is_empty()),
-            query: self.q.filter(|s| !s.trim().is_empty()),
-            sort: EntrySortOrder::from_param(self.sort.as_deref(), default_sort),
-            limit: self.limit.unwrap_or(100).clamp(1, 500),
-            offset: self.offset.unwrap_or(0),
-        }
-    }
-}
-
 async fn list_entries(
     State(svc): State<AppService>,
-    Query(params): Query<EntriesQueryParams>,
+    Query(query): Query<EntriesQuery>,
 ) -> AppResult<Json<EntryListPage>> {
     let default_sort = svc.config().ui.default_sort;
-    let page = svc.list_entries(&params.into_filter(default_sort)).await?;
+    let page = svc.list_entries(&query.into_filter(default_sort)).await?;
     Ok(Json(page))
 }
 
@@ -236,37 +262,30 @@ async fn get_entry(State(svc): State<AppService>, Path(id): Path<i64>) -> AppRes
 }
 
 #[derive(Serialize)]
-struct EntryUpdateResponse {
+struct EntryPayload {
     entry: Entry,
-    counts: EntryCounts,
 }
 
 async fn update_entry(
     State(svc): State<AppService>,
     Path(id): Path<i64>,
-    Json(input): Json<UpdateEntryInput>,
-) -> AppResult<Json<EntryUpdateResponse>> {
+    AppJson(input): AppJson<UpdateEntryInput>,
+) -> AppResult<Json<WithCounts<EntryPayload>>> {
     let entry = svc.update_entry(id, input).await?;
-    let counts = svc.entry_counts().await?;
-    Ok(Json(EntryUpdateResponse { entry, counts }))
+    respond_with_counts(&svc, EntryPayload { entry }).await
 }
 
 #[derive(Serialize)]
-struct BulkMarkReadResponse {
+struct MarkedReadPayload {
     marked_read: u64,
-    counts: EntryCounts,
 }
 
 async fn bulk_mark_read(
     State(svc): State<AppService>,
-    Json(input): Json<BulkMarkReadInput>,
-) -> AppResult<Json<BulkMarkReadResponse>> {
+    AppJson(input): AppJson<BulkMarkReadInput>,
+) -> AppResult<Json<WithCounts<MarkedReadPayload>>> {
     let marked_read = svc.bulk_mark_read(&input).await?;
-    let counts = svc.entry_counts().await?;
-    Ok(Json(BulkMarkReadResponse {
-        marked_read,
-        counts,
-    }))
+    respond_with_counts(&svc, MarkedReadPayload { marked_read }).await
 }
 
 async fn list_targets(State(svc): State<AppService>) -> Json<Vec<TargetSummary>> {
@@ -279,22 +298,16 @@ struct DispatchRequest {
 }
 
 #[derive(Serialize)]
-struct DispatchResponse {
+struct DispatchedPayload {
     receipt: DispatchReceipt,
     entry: Entry,
-    counts: EntryCounts,
 }
 
 async fn dispatch_entry(
     State(svc): State<AppService>,
     Path(id): Path<i64>,
-    Json(req): Json<DispatchRequest>,
-) -> AppResult<Json<DispatchResponse>> {
+    AppJson(req): AppJson<DispatchRequest>,
+) -> AppResult<Json<WithCounts<DispatchedPayload>>> {
     let (receipt, entry) = svc.dispatch_entry(id, &req.target_id).await?;
-    let counts = svc.entry_counts().await?;
-    Ok(Json(DispatchResponse {
-        receipt,
-        entry,
-        counts,
-    }))
+    respond_with_counts(&svc, DispatchedPayload { receipt, entry }).await
 }

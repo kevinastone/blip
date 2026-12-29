@@ -37,9 +37,9 @@ Open `http://localhost:8080`.
    - Nested maps deep-merge, later scalar values override earlier ones, and **`watchlists` and `targets` arrays concatenate across files** — so static settings can live in a `ConfigMap` (`10-settings.yaml`) while private feed URLs (`20-watchlists.yaml`) and downloader credentials (`30-targets.yaml`) live in Kubernetes `Secret`s.
 2. **Hierarchical Environment Variables (`BLIP__*`)**:
    - Every nested setting can be configured via `BLIP__<SECTION>__<KEY>` (for example, `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`, `BLIP__DATABASE__MAX_CONNECTIONS=20`, `BLIP__UI__DEFAULT_SORT=newest`, `BLIP__RECONCILE__MODE=strict`).
-   - Top-level convenience aliases (`DATABASE_URL`, `BIND_ADDR`, `LOG_FORMAT`, `DEFAULT_SORT`, `BLIP_WATCHLISTS`, `BLIP_TARGETS`) are also supported.
+   - `DATABASE_URL` (standard CloudNativePG / Kubernetes convention), `BLIP_WATCHLISTS`, and `BLIP_TARGETS` are also supported.
 3. **Placeholder Expansion**:
-   - String values support `${VAR}` and `${VAR:-default}` interpolation.
+   - String values anywhere in the config tree support `${VAR}` and `${VAR:-default}` interpolation.
 
 See [`blip.example.yaml`](./blip.example.yaml) for all options.
 
@@ -50,33 +50,34 @@ See [`blip.example.yaml`](./blip.example.yaml) for all options.
 
 ### Download Targets (`targets`)
 
-Targets are declared in config (or `BLIP_TARGETS` / Helm `secretTargets`) and matched contextually against each entry's `payload_kind`:
+Targets are declared in config (or `BLIP_TARGETS` / Helm `secretTargets`) with a shared routing envelope and a driver-specific sub-block (`sabnzbd`, `qbittorrent`, or `webhook`):
 
-| Target `kind` | Default `payload_kinds` | Auth & Options |
+| Target driver | Default `payload_kinds` | Driver Options |
 | :--- | :--- | :--- |
-| `sabnzbd` | `["nzb"]` | `api_key` (required), optional `category`, `proxy_fetch` (uploads `.nzb` via `mode=addfile`), `auto_mark_read` |
-| `qbittorrent` | `["magnet", "torrent"]` | `api_key` (qBittorrent ≥ v5.2.0 Bearer auth) or `username` + `password` (cookie login) or none (IP-whitelisted); optional `category`, `tags`, `paused`, `proxy_fetch`, `auto_mark_read` |
-| `webhook` | `["magnet", "nzb", "torrent", "link"]` | `POST` JSON payload with custom `headers`, optional `auto_mark_read` |
+| `sabnzbd` | `["nzb"]` | `url`, `api_key` (required), optional `category`, `proxy_fetch` (uploads `.nzb` via `mode=addfile`) |
+| `qbittorrent` | `["magnet", "torrent"]` | `url`, optional `auth` (`{ api_key }` for ≥ v5.2.0 Bearer auth or `{ username, password }` for cookie login), `category`, `tags`, `paused`, `proxy_fetch` |
+| `webhook` | `["magnet", "nzb", "torrent", "link"]` | `url`, `POST` JSON payload with custom `headers` |
 
-Any target can also override `payload_kinds` and optionally scope itself to specific `watchlist_tags` (e.g., routing `#tv` and `#movies` to different categories). Credentials are never exposed by `/api/v1/targets` or HTML templates.
+Any target can also set `auto_mark_read`, override `payload_kinds`, and optionally scope itself to specific `watchlist_tags` (e.g., routing `#tv` and `#movies` to different categories). Credentials are never exposed by `/api/v1/targets` or HTML templates.
 
 ```yaml
 targets:
   - id: sabnzbd
     name: SABnzbd
-    kind: sabnzbd
-    url: http://sabnzbd.media.svc:8080
-    api_key: "${SABNZBD_API_KEY}"
-    category: movies
     auto_mark_read: true
+    sabnzbd:
+      url: http://sabnzbd.media.svc:8080
+      api_key: "${SABNZBD_API_KEY}"
+      category: movies
 
   - id: qbittorrent
     name: qBittorrent
-    kind: qbittorrent
-    url: http://qbittorrent.media.svc:8080
-    api_key: "${QBIT_API_KEY}" # qBittorrent >= v5.2.0 (or username/password)
-    tags: ["blip"]
     auto_mark_read: true
+    qbittorrent:
+      url: http://qbittorrent.media.svc:8080
+      auth:
+        api_key: "${QBIT_API_KEY}" # qBittorrent >= v5.2.0 (or username/password)
+      tags: ["blip"]
 ```
 
 ## REST API (`/api/v1`)
@@ -84,19 +85,19 @@ targets:
 | Endpoint | Description |
 | :--- | :--- |
 | `GET /healthz` / `GET /readyz` | Liveness and DB readiness probes |
-| `GET /api/v1/status` | Runtime backend, reconcile mode, default sort, polling defaults, and entry counts |
+| `GET /api/v1/status` | Runtime backend, reconcile mode, default sort, `polling` & `retention` status, and entry counts |
 | `GET /api/v1/targets` | List enabled dispatch targets (redacted; no secrets) |
-| `GET /api/v1/watchlists` | List watchlists with unread/total counts and masked feed URLs |
+| `GET /api/v1/watchlists` | List watchlists with masked `feed_url`, `poll` state, and `counts` |
 | `POST /api/v1/watchlists` | Create a watchlist and queue immediate poll |
 | `POST /api/v1/watchlists/preview` | Dry-run fetch & parse a feed URL (`{"feed_url": "..."}`) |
-| `PATCH /api/v1/watchlists/{id}` | Update title, URL, tag, `poll_interval_secs`, or `enabled` |
+| `PATCH /api/v1/watchlists/{id}` | Update title, `feed_url`, `site_url`, `tag`, `poll_interval_secs`, or `enabled` |
 | `DELETE /api/v1/watchlists/{id}` | Delete watchlist and cascade entries |
 | `POST /api/v1/watchlists/{id}/refresh` | Queue immediate poll for a single watchlist |
 | `POST /api/v1/watchlists/refresh` | Queue immediate poll for all enabled watchlists |
 | `GET /api/v1/entries` | Filter entries (`status=unread\|read\|all`, `starred`, `watchlist_id`, `tag`, `q`, `sort`, `limit`, `offset`) |
 | `PATCH /api/v1/entries/{id}` | Update `is_read` / `is_starred` |
 | `POST /api/v1/entries/{id}/dispatch` | Dispatch entry to a configured target (`{"target_id": "sabnzbd"}`) |
-| `POST /api/v1/entries/mark-read` | Bulk mark read (`entry_ids`, `watchlist_id`, `tag`, `query`, `before_id`) |
+| `POST /api/v1/entries/mark-read` | Bulk mark read (`entry_ids`, `watchlist_id`, `tag`, `q`, `before_id`) |
 
 ## Kubernetes & CloudNativePG Deployment (Helm)
 

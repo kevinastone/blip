@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::domain::{EntryCounts, Watchlist};
+use crate::domain::{EntryCounts, PollOutcomeKind, Watchlist};
 
 const POLL_BUCKETS: &[f64] = &[0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0];
 const HTTP_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5];
@@ -76,27 +76,19 @@ impl MetricsRegistry {
         }
     }
 
-    pub fn record_poll_fetched(&self, duration: Duration, new_entries: u64) {
-        self.inner.poll_fetched.fetch_add(1, Ordering::Relaxed);
+    pub fn record_poll(&self, kind: PollOutcomeKind, duration: Duration, new_entries: u64) {
+        let counter = match kind {
+            PollOutcomeKind::Fetched => &self.inner.poll_fetched,
+            PollOutcomeKind::NotModified => &self.inner.poll_not_modified,
+            PollOutcomeKind::Error => &self.inner.poll_errors,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+
         if new_entries > 0 {
             self.inner
                 .poll_entries_discovered
                 .fetch_add(new_entries, Ordering::Relaxed);
         }
-        if let Ok(mut hist) = self.inner.poll_duration.lock() {
-            hist.observe(duration.as_secs_f64());
-        }
-    }
-
-    pub fn record_poll_not_modified(&self, duration: Duration) {
-        self.inner.poll_not_modified.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut hist) = self.inner.poll_duration.lock() {
-            hist.observe(duration.as_secs_f64());
-        }
-    }
-
-    pub fn record_poll_error(&self, duration: Duration) {
-        self.inner.poll_errors.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut hist) = self.inner.poll_duration.lock() {
             hist.observe(duration.as_secs_f64());
         }
@@ -137,12 +129,12 @@ impl MetricsRegistry {
     ) -> String {
         let mut out = String::with_capacity(4096);
 
-        // Build info
-        let _ = writeln!(
-            out,
-            "# HELP blip_build_info Build and runtime information for blip."
+        write_metric_header(
+            &mut out,
+            "blip_build_info",
+            "gauge",
+            "Build and runtime information for blip.",
         );
-        let _ = writeln!(out, "# TYPE blip_build_info gauge");
         let _ = writeln!(
             out,
             "blip_build_info{{version=\"{}\",database_backend=\"{}\"}} 1",
@@ -150,75 +142,68 @@ impl MetricsRegistry {
             escape_label(backend_name),
         );
 
-        // Watchlist inventory gauges
         let total_watchlists = watchlists.len();
         let enabled_watchlists = watchlists.iter().filter(|w| w.enabled).count();
         let failing_watchlists = watchlists
             .iter()
-            .filter(|w| w.enabled && w.consecutive_failures > 0)
+            .filter(|w| w.enabled && w.poll.consecutive_failures > 0)
             .count();
 
-        let _ = writeln!(
-            out,
-            "# HELP blip_watchlists_total Total number of configured watchlists."
+        write_scalar_metric(
+            &mut out,
+            "blip_watchlists_total",
+            "gauge",
+            "Total number of configured watchlists.",
+            total_watchlists,
         );
-        let _ = writeln!(out, "# TYPE blip_watchlists_total gauge");
-        let _ = writeln!(out, "blip_watchlists_total {total_watchlists}");
-
-        let _ = writeln!(
-            out,
-            "# HELP blip_watchlists_enabled Number of enabled watchlists."
+        write_scalar_metric(
+            &mut out,
+            "blip_watchlists_enabled",
+            "gauge",
+            "Number of enabled watchlists.",
+            enabled_watchlists,
         );
-        let _ = writeln!(out, "# TYPE blip_watchlists_enabled gauge");
-        let _ = writeln!(out, "blip_watchlists_enabled {enabled_watchlists}");
-
-        let _ = writeln!(
-            out,
-            "# HELP blip_watchlists_failing Number of enabled watchlists currently in an error state."
+        write_scalar_metric(
+            &mut out,
+            "blip_watchlists_failing",
+            "gauge",
+            "Number of enabled watchlists currently in an error state.",
+            failing_watchlists,
         );
-        let _ = writeln!(out, "# TYPE blip_watchlists_failing gauge");
-        let _ = writeln!(out, "blip_watchlists_failing {failing_watchlists}");
 
         if !watchlists.is_empty() {
-            let _ = writeln!(
-                out,
-                "# HELP blip_watchlist_consecutive_failures Consecutive poll failures per watchlist."
+            write_metric_header(
+                &mut out,
+                "blip_watchlist_consecutive_failures",
+                "gauge",
+                "Consecutive poll failures per watchlist.",
             );
-            let _ = writeln!(out, "# TYPE blip_watchlist_consecutive_failures gauge");
             for wl in watchlists {
-                let tag = wl.tag.as_deref().unwrap_or("");
-                let _ = writeln!(
-                    out,
-                    "blip_watchlist_consecutive_failures{{watchlist_id=\"{}\",title=\"{}\",tag=\"{}\"}} {}",
-                    wl.id,
-                    escape_label(&wl.title),
-                    escape_label(tag),
-                    wl.consecutive_failures,
+                write_watchlist_metric(
+                    &mut out,
+                    "blip_watchlist_consecutive_failures",
+                    wl,
+                    wl.poll.consecutive_failures,
                 );
             }
 
             let polled: Vec<&Watchlist> = watchlists
                 .iter()
-                .filter(|w| w.last_polled_at.is_some())
+                .filter(|w| w.poll.last_polled_at.is_some())
                 .collect();
             if !polled.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "# HELP blip_watchlist_last_poll_timestamp_seconds Unix timestamp of the last completed poll per watchlist."
-                );
-                let _ = writeln!(
-                    out,
-                    "# TYPE blip_watchlist_last_poll_timestamp_seconds gauge"
+                write_metric_header(
+                    &mut out,
+                    "blip_watchlist_last_poll_timestamp_seconds",
+                    "gauge",
+                    "Unix timestamp of the last completed poll per watchlist.",
                 );
                 for wl in polled {
-                    if let Some(ts) = wl.last_polled_at {
-                        let tag = wl.tag.as_deref().unwrap_or("");
-                        let _ = writeln!(
-                            out,
-                            "blip_watchlist_last_poll_timestamp_seconds{{watchlist_id=\"{}\",title=\"{}\",tag=\"{}\"}} {}",
-                            wl.id,
-                            escape_label(&wl.title),
-                            escape_label(tag),
+                    if let Some(ts) = wl.poll.last_polled_at {
+                        write_watchlist_metric(
+                            &mut out,
+                            "blip_watchlist_last_poll_timestamp_seconds",
+                            wl,
                             ts.timestamp(),
                         );
                     }
@@ -226,13 +211,13 @@ impl MetricsRegistry {
             }
         }
 
-        // Entry inventory gauges
         let read_entries = counts.total.saturating_sub(counts.unread);
-        let _ = writeln!(
-            out,
-            "# HELP blip_entries_total Number of stored feed entries by read status."
+        write_metric_header(
+            &mut out,
+            "blip_entries_total",
+            "gauge",
+            "Number of stored feed entries by read status.",
         );
-        let _ = writeln!(out, "# TYPE blip_entries_total gauge");
         let _ = writeln!(
             out,
             "blip_entries_total{{status=\"unread\"}} {}",
@@ -240,55 +225,46 @@ impl MetricsRegistry {
         );
         let _ = writeln!(out, "blip_entries_total{{status=\"read\"}} {read_entries}");
 
-        let _ = writeln!(
-            out,
-            "# HELP blip_entries_starred Number of starred feed entries."
-        );
-        let _ = writeln!(out, "# TYPE blip_entries_starred gauge");
-        let _ = writeln!(out, "blip_entries_starred {}", counts.starred);
-
-        // Poller counters & histogram
-        let _ = writeln!(
-            out,
-            "# HELP blip_poll_runs_total Total feed poll attempts by outcome."
-        );
-        let _ = writeln!(out, "# TYPE blip_poll_runs_total counter");
-        let _ = writeln!(
-            out,
-            "blip_poll_runs_total{{outcome=\"fetched\"}} {}",
-            self.inner.poll_fetched.load(Ordering::Relaxed)
-        );
-        let _ = writeln!(
-            out,
-            "blip_poll_runs_total{{outcome=\"not_modified\"}} {}",
-            self.inner.poll_not_modified.load(Ordering::Relaxed)
-        );
-        let _ = writeln!(
-            out,
-            "blip_poll_runs_total{{outcome=\"error\"}} {}",
-            self.inner.poll_errors.load(Ordering::Relaxed)
+        write_scalar_metric(
+            &mut out,
+            "blip_entries_starred",
+            "gauge",
+            "Number of starred feed entries.",
+            counts.starred,
         );
 
-        let _ = writeln!(
-            out,
-            "# HELP blip_poll_entries_discovered_total Total new feed entries discovered across polls."
+        write_metric_header(
+            &mut out,
+            "blip_poll_runs_total",
+            "counter",
+            "Total feed poll attempts by outcome.",
         );
-        let _ = writeln!(out, "# TYPE blip_poll_entries_discovered_total counter");
-        let _ = writeln!(
-            out,
-            "blip_poll_entries_discovered_total {}",
-            self.inner.poll_entries_discovered.load(Ordering::Relaxed)
-        );
+        for (kind, counter) in [
+            (PollOutcomeKind::Fetched, &self.inner.poll_fetched),
+            (PollOutcomeKind::NotModified, &self.inner.poll_not_modified),
+            (PollOutcomeKind::Error, &self.inner.poll_errors),
+        ] {
+            let _ = writeln!(
+                out,
+                "blip_poll_runs_total{{outcome=\"{}\"}} {}",
+                kind.as_str(),
+                counter.load(Ordering::Relaxed)
+            );
+        }
 
-        let _ = writeln!(
-            out,
-            "# HELP blip_retention_pruned_entries_total Total excess read entries removed by window retention sweeps."
+        write_scalar_metric(
+            &mut out,
+            "blip_poll_entries_discovered_total",
+            "counter",
+            "Total new feed entries discovered across polls.",
+            self.inner.poll_entries_discovered.load(Ordering::Relaxed),
         );
-        let _ = writeln!(out, "# TYPE blip_retention_pruned_entries_total counter");
-        let _ = writeln!(
-            out,
-            "blip_retention_pruned_entries_total {}",
-            self.inner.retention_pruned.load(Ordering::Relaxed)
+        write_scalar_metric(
+            &mut out,
+            "blip_retention_pruned_entries_total",
+            "counter",
+            "Total excess read entries removed by window retention sweeps.",
+            self.inner.retention_pruned.load(Ordering::Relaxed),
         );
 
         if let Ok(hist) = self.inner.poll_duration.lock() {
@@ -300,12 +276,12 @@ impl MetricsRegistry {
             );
         }
 
-        // Dispatch counters
-        let _ = writeln!(
-            out,
-            "# HELP blip_dispatch_total Total download target dispatch attempts by target and outcome."
+        write_metric_header(
+            &mut out,
+            "blip_dispatch_total",
+            "counter",
+            "Total download target dispatch attempts by target and outcome.",
         );
-        let _ = writeln!(out, "# TYPE blip_dispatch_total counter");
         if let Ok(map) = self.inner.dispatch_counts.lock() {
             for ((target_id, target_kind, outcome), count) in map.iter() {
                 let _ = writeln!(
@@ -318,12 +294,12 @@ impl MetricsRegistry {
             }
         }
 
-        // HTTP server counters & histogram
-        let _ = writeln!(
-            out,
-            "# HELP blip_http_requests_total Total HTTP requests handled by method, route, and status."
+        write_metric_header(
+            &mut out,
+            "blip_http_requests_total",
+            "counter",
+            "Total HTTP requests handled by method, route, and status.",
         );
-        let _ = writeln!(out, "# TYPE blip_http_requests_total counter");
         if let Ok(map) = self.inner.http_requests.lock() {
             for ((method, route, status), count) in map.iter() {
                 let _ = writeln!(
@@ -348,9 +324,35 @@ impl MetricsRegistry {
     }
 }
 
-fn write_histogram(out: &mut String, name: &str, help: &str, hist: &HistogramState) {
+fn write_metric_header(out: &mut String, name: &str, metric_type: &str, help: &str) {
     let _ = writeln!(out, "# HELP {name} {help}");
-    let _ = writeln!(out, "# TYPE {name} histogram");
+    let _ = writeln!(out, "# TYPE {name} {metric_type}");
+}
+
+fn write_scalar_metric(
+    out: &mut String,
+    name: &str,
+    metric_type: &str,
+    help: &str,
+    value: impl Display,
+) {
+    write_metric_header(out, name, metric_type, help);
+    let _ = writeln!(out, "{name} {value}");
+}
+
+fn write_watchlist_metric(out: &mut String, name: &str, wl: &Watchlist, value: impl Display) {
+    let tag = wl.tag.as_deref().unwrap_or("");
+    let _ = writeln!(
+        out,
+        "{name}{{watchlist_id=\"{}\",title=\"{}\",tag=\"{}\"}} {value}",
+        wl.id,
+        escape_label(&wl.title),
+        escape_label(tag),
+    );
+}
+
+fn write_histogram(out: &mut String, name: &str, help: &str, hist: &HistogramState) {
+    write_metric_header(out, name, "histogram", help);
     for (bound, count) in &hist.buckets {
         let _ = writeln!(out, "{name}_bucket{{le=\"{bound}\"}} {count}");
     }

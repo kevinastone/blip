@@ -4,10 +4,11 @@
 #   - Pass multiple `--config` flags (`blip -c base.yaml -c secrets.yaml`),
 #     colon-separated `BLIP_CONFIG=/etc/blip/base.yaml:/etc/blip/secrets.yaml`,
 #     or a directory (`blip --config=/etc/blip/conf.d`) to merge `10-settings.yaml`, `20-watchlists.yaml`, etc.
-#   - `watchlists` arrays across multiple files are concatenated automatically.
+#   - `watchlists` and `targets` arrays across multiple files are concatenated automatically.
 #   - Every nested field can also be set via `BLIP__<SECTION>__<KEY>` env vars
-#     (e.g. `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`, `BLIP__DATABASE__MAX_CONNECTIONS=20`).
-#   - String fields also support `${ENV_VAR}` and `${ENV_VAR:-fallback}` expansion.
+#     (e.g. `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`, `BLIP__DATABASE__MAX_CONNECTIONS=20`),
+#     plus `DATABASE_URL`, `BLIP_WATCHLISTS`, and `BLIP_TARGETS`.
+#   - String fields across the entire config support `${ENV_VAR}` and `${ENV_VAR:-fallback}` expansion.
 
 server:
   bind_addr: "0.0.0.0:8080"
@@ -29,7 +30,7 @@ polling:
 
 http:
   timeout_secs: 25
-  user_agent: "blip/0.1.0"
+  user_agent: "blip/0.1.5"
 
 retention:
   enabled: true
@@ -48,13 +49,13 @@ ui:
 
 watchlists: []
   # - title: "Knaben - Ubuntu 24.04"
-  #   url: "https://knaben.org/rss/..."
+  #   feed_url: "https://knaben.org/rss/..."
   #   tag: "isos"
   #   # poll_interval_secs omitted -> dynamically inherits polling.default_interval_secs
   #   enabled: true
   #
   # - title: "NZB Indexer - UHD Releases"
-  #   url: "https://indexer.example/api?t=search&cat=2045&apikey=${INDEXER_API_KEY}"
+  #   feed_url: "https://indexer.example/api?t=search&cat=2045&apikey=${INDEXER_API_KEY}"
   #   tag: "uhd"
   #   poll_interval_secs: 900
   #   enabled: true
@@ -64,35 +65,37 @@ watchlists: []
 targets: []
   # - id: "sabnzbd"
   #   name: "SABnzbd"
-  #   kind: "sabnzbd"
-  #   url: "http://sabnzbd.media.svc:8080"
-  #   api_key: "${SABNZBD_API_KEY}"
-  #   category: "movies"
-  #   proxy_fetch: false         # true downloads .nzb inside blip and uploads via mode=addfile
   #   auto_mark_read: true
   #   # payload_kinds defaults to ["nzb"] for sabnzbd
+  #   sabnzbd:
+  #     url: "http://sabnzbd.media.svc:8080"
+  #     api_key: "${SABNZBD_API_KEY}"
+  #     category: "movies"
+  #     proxy_fetch: false       # true downloads .nzb inside blip and uploads via mode=addfile
   #
   # - id: "qbittorrent"
   #   name: "qBittorrent"
-  #   kind: "qbittorrent"
-  #   url: "http://qbittorrent.media.svc:8080"
-  #   api_key: "${QBIT_API_KEY}"   # qBittorrent >= v5.2.0 (Authorization: Bearer qbt_...)
-  #   # Or for older qBittorrent (< v5.2.0), use username + password instead:
-  #   # username: "${QBIT_USERNAME}"
-  #   # password: "${QBIT_PASSWORD}"
-  #   category: "torrents"
-  #   tags: ["blip"]
-  #   paused: false
-  #   proxy_fetch: false         # true downloads .torrent inside blip and uploads multipart
   #   auto_mark_read: true
   #   # payload_kinds defaults to ["magnet", "torrent"] for qbittorrent
+  #   qbittorrent:
+  #     url: "http://qbittorrent.media.svc:8080"
+  #     auth:
+  #       api_key: "${QBIT_API_KEY}" # qBittorrent >= v5.2.0 (Authorization: Bearer qbt_...)
+  #     # Or for older qBittorrent (< v5.2.0), use username + password instead:
+  #     # auth:
+  #     #   username: "${QBIT_USERNAME}"
+  #     #   password: "${QBIT_PASSWORD}"
+  #     category: "torrents"
+  #     tags: ["blip"]
+  #     paused: false
+  #     proxy_fetch: false       # true downloads .torrent inside blip and uploads multipart
   #
   # - id: "webhook"
   #   name: "Webhook"
-  #   kind: "webhook"
-  #   url: "http://n8n.automation.svc:5678/webhook/blip"
-  #   headers:
-  #     Authorization: "Bearer ${WEBHOOK_TOKEN}"
   #   payload_kinds: ["magnet", "nzb", "torrent", "link"]
   #   watchlist_tags: []         # optional: restrict to specific watchlist tags
   #   auto_mark_read: false
+  #   webhook:
+  #     url: "http://n8n.automation.svc:5678/webhook/blip"
+  #     headers:
+  #       Authorization: "Bearer ${WEBHOOK_TOKEN}"

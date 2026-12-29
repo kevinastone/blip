@@ -9,10 +9,16 @@ use figment::providers::{Env, Format, Json, Serialized, Toml};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{EntrySortOrder, PayloadKind};
+use crate::domain::{
+    Entry, EntrySortOrder, HttpUrl, PayloadKind, PollInterval, WatchlistSpec, clean_opt_str,
+};
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AppConfig {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
@@ -22,18 +28,18 @@ pub struct AppConfig {
     pub reconcile: ReconcileConfig,
     pub ui: UiConfig,
     pub metrics: MetricsConfig,
-    pub watchlists: Vec<DeclarativeWatchlist>,
+    pub watchlists: Vec<WatchlistSpec>,
     pub targets: Vec<DeclarativeTarget>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub default_sort: EntrySortOrder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MetricsConfig {
     pub enabled: bool,
 }
@@ -45,7 +51,7 @@ impl Default for MetricsConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
     pub bind_addr: SocketAddr,
     pub log_format: LogFormat,
@@ -68,7 +74,7 @@ pub enum LogFormat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DatabaseConfig {
     pub url: String,
     pub max_connections: u32,
@@ -86,10 +92,10 @@ impl Default for DatabaseConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PollingConfig {
     pub enabled: bool,
-    pub default_interval_secs: i32,
+    pub default_interval_secs: PollInterval,
     pub tick_secs: u64,
     pub concurrency: usize,
     pub jitter_ratio: f64,
@@ -100,7 +106,7 @@ impl Default for PollingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            default_interval_secs: 1800,
+            default_interval_secs: PollInterval::DEFAULT,
             tick_secs: 15,
             concurrency: 4,
             jitter_ratio: 0.10,
@@ -110,7 +116,7 @@ impl Default for PollingConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct HttpClientConfig {
     pub timeout_secs: u64,
     pub user_agent: String,
@@ -129,7 +135,7 @@ impl Default for HttpClientConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RetentionConfig {
     pub enabled: bool,
     pub max_entries_per_watchlist: usize,
@@ -166,21 +172,9 @@ impl ReconcileMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ReconcileConfig {
     pub mode: ReconcileMode,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeclarativeWatchlist {
-    pub url: String,
-    pub title: Option<String>,
-    pub site_url: Option<String>,
-    pub tag: Option<String>,
-    /// Optional per-watchlist override; when omitted, dynamically inherits `polling.default_interval_secs`.
-    pub poll_interval_secs: Option<i32>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,40 +209,8 @@ impl TargetKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeclarativeTarget {
-    /// Stable identifier used in API dispatch calls (e.g. "sabnzbd", "qbit-movies").
-    pub id: String,
-    /// Display label for UI action buttons (e.g. "SABnzbd", "qBittorrent").
-    pub name: String,
-    pub kind: TargetKind,
-    /// Base URL for SABnzbd/qBittorrent or full endpoint URL for Webhook.
-    pub url: String,
-    /// SABnzbd API key.
-    #[serde(default)]
-    pub api_key: Option<String>,
-    /// qBittorrent WebUI username (optional if IP-whitelisted).
-    #[serde(default)]
-    pub username: Option<String>,
-    /// qBittorrent WebUI password.
-    #[serde(default)]
-    pub password: Option<String>,
-    /// Optional default category sent to SABnzbd or qBittorrent.
-    #[serde(default)]
-    pub category: Option<String>,
-    /// Optional tags sent to qBittorrent (comma-joined).
-    #[serde(default)]
-    pub tags: Vec<String>,
-    /// Optional paused/stopped state for qBittorrent additions.
-    #[serde(default)]
-    pub paused: bool,
-    /// When true, blip downloads the `.nzb` or `.torrent` bytes and uploads them directly
-    /// instead of passing the remote URL to the downloader.
-    #[serde(default)]
-    pub proxy_fetch: bool,
-    /// Optional custom HTTP headers (for Webhook targets).
-    #[serde(default)]
-    pub headers: BTreeMap<String, String>,
-    /// Contextual payload kinds this target applies to; when empty, uses kind-specific defaults.
+pub struct TargetRouting {
+    /// Contextual payload kinds this target applies to; when empty, uses driver-specific defaults.
     #[serde(default)]
     pub payload_kinds: Vec<PayloadKind>,
     /// Optional watchlist tag scoping; when non-empty, only shown on entries whose watchlist tag matches.
@@ -261,25 +223,45 @@ pub struct DeclarativeTarget {
     pub enabled: bool,
 }
 
-impl DeclarativeTarget {
-    pub fn effective_payload_kinds(&self) -> Vec<PayloadKind> {
-        if self.payload_kinds.is_empty() {
-            self.kind.default_payload_kinds()
-        } else {
-            self.payload_kinds.clone()
+impl Default for TargetRouting {
+    fn default() -> Self {
+        Self {
+            payload_kinds: Vec::new(),
+            watchlist_tags: Vec::new(),
+            auto_mark_read: false,
+            enabled: true,
+        }
+    }
+}
+
+impl TargetRouting {
+    pub fn resolved(&self, kind: TargetKind) -> Self {
+        Self {
+            payload_kinds: if self.payload_kinds.is_empty() {
+                kind.default_payload_kinds()
+            } else {
+                self.payload_kinds.clone()
+            },
+            watchlist_tags: self.watchlist_tags.clone(),
+            auto_mark_read: self.auto_mark_read,
+            enabled: self.enabled,
         }
     }
 
-    pub fn matches_entry(&self, payload_kind: PayloadKind, watchlist_tag: Option<&str>) -> bool {
-        if !self.enabled {
+    pub fn matches_entry(&self, kind: TargetKind, entry: &Entry) -> bool {
+        if !self.enabled || entry.primary_action_url().is_none() {
             return false;
         }
-        let kinds = self.effective_payload_kinds();
-        if !kinds.contains(&payload_kind) {
+        let allowed = if self.payload_kinds.is_empty() {
+            kind.default_payload_kinds()
+        } else {
+            self.payload_kinds.clone()
+        };
+        if !allowed.contains(&entry.payload_kind) {
             return false;
         }
         if !self.watchlist_tags.is_empty() {
-            let Some(tag) = watchlist_tag else {
+            let Some(tag) = entry.watchlist.tag.as_deref() else {
                 return false;
             };
             if !self
@@ -294,8 +276,94 @@ impl DeclarativeTarget {
     }
 }
 
-fn default_true() -> bool {
-    true
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SabnzbdTarget {
+    pub url: HttpUrl,
+    pub api_key: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    /// When true, blip downloads the `.nzb` bytes and uploads via `mode=addfile`.
+    #[serde(default)]
+    pub proxy_fetch: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum QbittorrentAuth {
+    ApiKey {
+        api_key: String,
+    },
+    Credentials {
+        username: String,
+        #[serde(default)]
+        password: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QbittorrentTarget {
+    pub url: HttpUrl,
+    #[serde(default)]
+    pub auth: Option<QbittorrentAuth>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub paused: bool,
+    /// When true, blip downloads `.torrent` bytes and uploads multipart instead of passing URL.
+    #[serde(default)]
+    pub proxy_fetch: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebhookTarget {
+    pub url: HttpUrl,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TargetDriver {
+    Sabnzbd(SabnzbdTarget),
+    Qbittorrent(QbittorrentTarget),
+    Webhook(WebhookTarget),
+}
+
+impl TargetDriver {
+    pub fn kind(&self) -> TargetKind {
+        match self {
+            Self::Sabnzbd(_) => TargetKind::Sabnzbd,
+            Self::Qbittorrent(_) => TargetKind::Qbittorrent,
+            Self::Webhook(_) => TargetKind::Webhook,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeclarativeTarget {
+    /// Stable identifier used in API dispatch calls (e.g. "sabnzbd", "qbit-movies").
+    pub id: String,
+    /// Display label for UI action buttons (e.g. "SABnzbd", "qBittorrent").
+    pub name: String,
+    #[serde(flatten)]
+    pub routing: TargetRouting,
+    #[serde(flatten)]
+    pub driver: TargetDriver,
+}
+
+impl DeclarativeTarget {
+    pub fn kind(&self) -> TargetKind {
+        self.driver.kind()
+    }
+
+    pub fn matches_entry(&self, entry: &Entry) -> bool {
+        self.routing.matches_entry(self.kind(), entry)
+    }
 }
 
 impl AppConfig {
@@ -304,9 +372,8 @@ impl AppConfig {
     /// 2. Zero or more config files / `conf.d` directories (`--config`, `BLIP_CONFIG`, or default paths),
     ///    combined via `admerge` so dictionaries deep-merge, later scalars override earlier ones,
     ///    and `watchlists` / `targets` arrays concatenate across `ConfigMap` + `Secret` files
-    /// 3. Hierarchical `BLIP__<SECTION>__<KEY>` environment variables (e.g. `BLIP__POLLING__DEFAULT_INTERVAL_SECS=900`)
-    /// 4. Top-level convenience environment aliases (`DATABASE_URL`, `BIND_ADDR`, `LOG_FORMAT`, `BLIP_WATCHLISTS`, `BLIP_TARGETS`, etc.)
-    /// 5. `${VAR}` / `${VAR:-default}` placeholder expansion inside string fields
+    /// 3. Hierarchical `BLIP__<SECTION>__<KEY>` environment variables (plus `DATABASE_URL`, `BLIP_WATCHLISTS`, `BLIP_TARGETS`)
+    /// 4. Tree-wide `${VAR}` / `${VAR:-default}` placeholder expansion prior to typed deserialization
     pub fn load() -> anyhow::Result<Self> {
         let paths = resolve_config_sources_from_args_or_env()?;
         let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
@@ -328,141 +395,44 @@ impl AppConfig {
             figment = merge_file_into_figment(figment, file)?;
         }
 
-        // Hierarchical BLIP__<SECTION>__<KEY> environment variables (admerge appends arrays if set)
+        // Hierarchical BLIP__<SECTION>__<KEY> environment variables
         figment = figment.admerge(Env::prefixed("BLIP__").split("__"));
+
+        // Standard CloudNativePG / Kubernetes secret convention for database connection URI
+        if let Some(db_url) = non_empty_env("DATABASE_URL") {
+            figment = figment.merge(Serialized::default("database.url", db_url));
+        }
 
         // Optional YAML/JSON watchlists array passed directly in BLIP_WATCHLISTS env secret
         if let Some(raw_wl) = non_empty_env("BLIP_WATCHLISTS") {
-            let parsed: Vec<DeclarativeWatchlist> =
-                serde_yaml_ng::from_str(&raw_wl).map_err(|e| {
-                    anyhow::anyhow!("failed to parse BLIP_WATCHLISTS as YAML/JSON list: {e}")
-                })?;
+            let parsed: serde_json::Value = serde_yaml_ng::from_str(&raw_wl).map_err(|e| {
+                anyhow::anyhow!("failed to parse BLIP_WATCHLISTS as YAML/JSON list: {e}")
+            })?;
             figment = figment.admerge(Serialized::default("watchlists", parsed));
         }
 
         // Optional YAML/JSON targets array passed directly in BLIP_TARGETS env secret
         if let Some(raw_targets) = non_empty_env("BLIP_TARGETS") {
-            let parsed: Vec<DeclarativeTarget> =
-                serde_yaml_ng::from_str(&raw_targets).map_err(|e| {
-                    anyhow::anyhow!("failed to parse BLIP_TARGETS as YAML/JSON list: {e}")
-                })?;
+            let parsed: serde_json::Value = serde_yaml_ng::from_str(&raw_targets).map_err(|e| {
+                anyhow::anyhow!("failed to parse BLIP_TARGETS as YAML/JSON list: {e}")
+            })?;
             figment = figment.admerge(Serialized::default("targets", parsed));
         }
 
-        let mut cfg: Self = figment
+        let mut raw_tree: serde_json::Value = figment
             .extract()
             .map_err(|e| anyhow::anyhow!("configuration error: {e}"))?;
 
-        cfg.apply_legacy_env_aliases()?;
-        cfg.expand_placeholders()?;
+        expand_value_placeholders(&mut raw_tree)?;
+
+        let mut cfg: Self = serde_json::from_value(raw_tree)
+            .map_err(|e| anyhow::anyhow!("configuration error: {e}"))?;
+
         cfg.validate()?;
         Ok(cfg)
     }
 
-    fn expand_placeholders(&mut self) -> anyhow::Result<()> {
-        self.database.url = expand_env_vars(&self.database.url)?;
-        self.http.user_agent = expand_env_vars(&self.http.user_agent)?;
-
-        for wl in &mut self.watchlists {
-            wl.url = expand_env_vars(&wl.url)?;
-            if let Some(ref title) = wl.title {
-                wl.title = Some(expand_env_vars(title)?);
-            }
-            if let Some(ref site) = wl.site_url {
-                wl.site_url = Some(expand_env_vars(site)?);
-            }
-            if let Some(ref tag) = wl.tag {
-                wl.tag = Some(expand_env_vars(tag)?);
-            }
-        }
-
-        for target in &mut self.targets {
-            target.url = expand_env_vars(&target.url)?;
-            if let Some(ref key) = target.api_key {
-                target.api_key = Some(expand_env_vars(key)?);
-            }
-            if let Some(ref user) = target.username {
-                target.username = Some(expand_env_vars(user)?);
-            }
-            if let Some(ref pass) = target.password {
-                target.password = Some(expand_env_vars(pass)?);
-            }
-            if let Some(ref cat) = target.category {
-                target.category = Some(expand_env_vars(cat)?);
-            }
-            for val in target.headers.values_mut() {
-                *val = expand_env_vars(val)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Supports flat convenience env vars (e.g. CNPG's `DATABASE_URL`) alongside `BLIP__*`.
-    fn apply_legacy_env_aliases(&mut self) -> anyhow::Result<()> {
-        if let Some(v) = non_empty_env("DATABASE_URL") {
-            self.database.url = v;
-        }
-        if let Some(v) = non_empty_env("BIND_ADDR") {
-            self.server.bind_addr = v
-                .parse()
-                .map_err(|e| anyhow::anyhow!("invalid BIND_ADDR '{v}': {e}"))?;
-        }
-        if let Some(v) = non_empty_env("LOG_FORMAT") {
-            self.server.log_format = match v.to_ascii_lowercase().as_str() {
-                "json" => LogFormat::Json,
-                "compact" | "pretty" | "text" => LogFormat::Compact,
-                _ => anyhow::bail!("invalid LOG_FORMAT '{v}' (expected 'compact' or 'json')"),
-            };
-        }
-        if let Some(v) = parse_opt_env::<i32>("DEFAULT_POLL_INTERVAL_SECS")? {
-            self.polling.default_interval_secs = v;
-        }
-        if let Some(v) = parse_opt_env::<u64>("POLL_TICK_SECS")? {
-            self.polling.tick_secs = v;
-        }
-        if let Some(v) = parse_opt_env::<usize>("POLL_CONCURRENCY")? {
-            self.polling.concurrency = v;
-        }
-        if let Some(v) = parse_opt_env::<bool>("POLLING_ENABLED")? {
-            self.polling.enabled = v;
-        }
-        if let Some(v) = parse_opt_env::<u64>("HTTP_TIMEOUT_SECS")? {
-            self.http.timeout_secs = v;
-        }
-        if let Some(v) = non_empty_env("USER_AGENT") {
-            self.http.user_agent = v;
-        }
-        if let Some(v) = parse_opt_env::<usize>("RETENTION_MAX_ENTRIES")? {
-            self.retention.max_entries_per_watchlist = v;
-        }
-        if let Some(v) = parse_opt_env::<bool>("RETENTION_ENABLED")? {
-            self.retention.enabled = v;
-        }
-        if let Some(v) = non_empty_env("RECONCILE_MODE") {
-            self.reconcile.mode = match v.to_ascii_lowercase().as_str() {
-                "merge" => ReconcileMode::Merge,
-                "strict" | "prune" => ReconcileMode::Strict,
-                _ => anyhow::bail!("invalid RECONCILE_MODE '{v}' (expected 'merge' or 'strict')"),
-            };
-        }
-        if let Some(v) = non_empty_env("DEFAULT_SORT") {
-            self.ui.default_sort = match v.to_ascii_lowercase().as_str() {
-                "newest" | "published_desc" => EntrySortOrder::Newest,
-                "oldest" | "published_asc" => EntrySortOrder::Oldest,
-                "discovered_newest" | "discovered_desc" => EntrySortOrder::DiscoveredNewest,
-                "discovered_oldest" | "discovered_asc" => EntrySortOrder::DiscoveredOldest,
-                _ => anyhow::bail!(
-                    "invalid DEFAULT_SORT '{v}' (expected 'newest', 'oldest', 'discovered_newest', or 'discovered_oldest')"
-                ),
-            };
-        }
-        Ok(())
-    }
-
     pub fn validate(&mut self) -> anyhow::Result<()> {
-        if self.polling.default_interval_secs < 30 {
-            anyhow::bail!("polling.default_interval_secs must be >= 30");
-        }
         self.polling.tick_secs = self.polling.tick_secs.max(1);
         self.polling.concurrency = self.polling.concurrency.clamp(1, 64);
         self.polling.jitter_ratio = self.polling.jitter_ratio.clamp(0.0, 0.5);
@@ -471,25 +441,10 @@ impl AppConfig {
         self.retention.max_entries_per_watchlist = self.retention.max_entries_per_watchlist.max(1);
         self.retention.sweep_interval_secs = self.retention.sweep_interval_secs.max(60);
 
-        for (idx, wl) in self.watchlists.iter().enumerate() {
-            let parsed = url::Url::parse(wl.url.trim()).map_err(|e| {
-                anyhow::anyhow!("invalid URL in declarative watchlists[{idx}]: {e}")
-            })?;
-            if !matches!(parsed.scheme(), "http" | "https") {
-                anyhow::bail!("declarative watchlists[{idx}] URL must use http or https scheme");
-            }
-            if let Some(interval) = wl.poll_interval_secs
-                && interval < 30
-            {
-                anyhow::bail!("declarative watchlists[{idx}] poll_interval_secs must be >= 30");
-            }
-        }
-
         let mut seen_target_ids = HashSet::new();
         for (idx, target) in self.targets.iter_mut().enumerate() {
             target.id = target.id.trim().to_string();
             target.name = target.name.trim().to_string();
-            target.url = target.url.trim().to_string();
 
             if target.id.is_empty() {
                 anyhow::bail!("declarative targets[{idx}] id cannot be empty");
@@ -500,34 +455,44 @@ impl AppConfig {
             if target.name.is_empty() {
                 anyhow::bail!("declarative targets[{idx}] name cannot be empty");
             }
-            let parsed = url::Url::parse(&target.url).map_err(|e| {
-                anyhow::anyhow!(
-                    "invalid URL in declarative targets[{idx}] ('{}'): {e}",
-                    target.id
-                )
-            })?;
-            if !matches!(parsed.scheme(), "http" | "https") {
-                anyhow::bail!(
-                    "declarative targets[{idx}] ('{}') URL must use http or https scheme",
-                    target.id
-                );
-            }
-            if target.kind == TargetKind::Sabnzbd
-                && target
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .is_none()
-            {
-                anyhow::bail!(
-                    "declarative targets[{idx}] ('{}') of kind 'sabnzbd' requires api_key",
-                    target.id
-                );
+
+            if let TargetDriver::Sabnzbd(ref mut sab) = target.driver {
+                sab.api_key = sab.api_key.trim().to_string();
+                if sab.api_key.is_empty() {
+                    anyhow::bail!(
+                        "declarative targets[{idx}] ('{}') sabnzbd.api_key cannot be empty",
+                        target.id
+                    );
+                }
+                sab.category = clean_opt_str(sab.category.as_deref());
+            } else if let TargetDriver::Qbittorrent(ref mut qbit) = target.driver {
+                qbit.category = clean_opt_str(qbit.category.as_deref());
             }
         }
         Ok(())
     }
+}
+
+fn expand_value_placeholders(val: &mut serde_json::Value) -> anyhow::Result<()> {
+    match val {
+        serde_json::Value::String(s) => {
+            if s.contains("${") {
+                *s = expand_env_vars(s)?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                expand_value_placeholders(item)?;
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for entry in map.values_mut() {
+                expand_value_placeholders(entry)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn merge_file_into_figment(figment: Figment, path: &Path) -> anyhow::Result<Figment> {
@@ -666,24 +631,7 @@ fn split_config_path_list(raw: &str) -> Vec<PathBuf> {
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
-    env::var(key)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-fn parse_opt_env<T>(key: &str) -> anyhow::Result<Option<T>>
-where
-    T: std::str::FromStr,
-    T::Err: std::fmt::Display,
-{
-    match non_empty_env(key) {
-        Some(val) => val
-            .parse::<T>()
-            .map(Some)
-            .map_err(|e| anyhow::anyhow!("invalid {key}='{val}': {e}")),
-        None => Ok(None),
-    }
+    clean_opt_str(env::var(key).ok().as_deref())
 }
 
 /// Expands `${VAR}` and `${VAR:-default}` placeholders from process environment variables.
