@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.2.0](https://github.com/kevinastone/blip/compare/v0.1.5...v0.2.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* drop unused watchlist site_url and standardize on url
+* Target configs now nest driver settings under sabnzbd/qbittorrent/webhook sub-blocks (with qbittorrent.auth), unprefixed legacy env aliases are removed in favor of BLIP__* + DATABASE_URL, watchlists JSON responses expose masked feed_url with nested poll/counts objects, entries JSON responses nest watchlist metadata under watchlist and pagination under pagination, and /api/v1/status groups polling and retention status.
+* **storage:** Replaces time-based retention (`retention.prune_read_after_days` / `RETENTION_DAYS`, Helm `config.retention.pruneReadAfterDays`, and `/api/v1/status` `retention_days`) with per-watchlist window retention (`retention.max_entries_per_watchlist` / `RETENTION_MAX_ENTRIES`, Helm `config.retention.maxEntriesPerWatchlist`, and `/api/v1/status` `retention_max_entries_per_watchlist`).
+
+### Features
+
+* **storage:** batched poll upserts, sort_at indexes, and per-watchlist window retention ([17f368f](https://github.com/kevinastone/blip/commit/17f368f9abc4b825713764fdc83906745e91cf1a))
+* **ui:** migrate from Askama/htmx SSR to embedded Svelte + Vite + Tailwind CSS v4 SPA ([adaeccd](https://github.com/kevinastone/blip/commit/adaeccd30bb2bc59735c2f1648ba6b069b923720))
+* **ui:** migrate from Askama/htmx SSR to embedded Svelte + Vite + Tailwind CSS v4 SPA ([81fcbe0](https://github.com/kevinastone/blip/commit/81fcbe01729396e4e7065333bdab8f439b3a381c))
+
+
+### Bug Fixes
+
+* **ci:** prevent push runs on main from evicting pending workflow runs ([cb36aa0](https://github.com/kevinastone/blip/commit/cb36aa012db9966e87cb3334de9463e6dc0a7d2f))
+* **ui:** add dark color-scheme meta tag to app.html ([f7237b7](https://github.com/kevinastone/blip/commit/f7237b731d29497303bf4eae363ee16bdf079a34))
+* **ui:** handle numeric input bindings for poll interval overrides ([517e004](https://github.com/kevinastone/blip/commit/517e0044c86e5c5e70c9a4b8cc0beb60a77287db))
+
+
+### Code Refactoring
+
+* drop unused watchlist site_url and standardize on url ([2ed78a7](https://github.com/kevinastone/blip/commit/2ed78a7ab06a57b9ac8ba89deb8c6ea635a793c0))
+* normalize domain models, target drivers, and API/config schemas ([734778b](https://github.com/kevinastone/blip/commit/734778b393ad51f93ce895e14716f93c8f1d1a89))
+
 ## [0.1.5](https://github.com/kevinastone/blip/compare/v0.1.4...v0.1.5) (2026-12-28)
 
 
