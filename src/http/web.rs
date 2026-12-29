@@ -1,23 +1,25 @@
 use askama::Template;
 use axum::Router;
 use axum::extract::{Form, Path, Query, State};
+use axum::http::header::HeaderName;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{delete, get, post};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::config::ReconcileMode;
 use crate::dispatch::TargetSummary;
 use crate::domain::{
-    CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntrySortOrder, EntryStatusFilter,
-    PayloadKind, Watchlist,
+    BulkMarkReadInput, CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntrySortOrder,
+    EntryStatusFilter, NewEntry, PayloadKind, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
 };
 use crate::error::{AppError, AppResult};
 use crate::service::AppService;
 
 const APP_CSS: &str = include_str!("../../static/app.css");
 const APP_JS: &str = include_str!("../../static/app.js");
+const HTMX_JS: &str = include_str!("../../static/htmx.min.js");
 const FAVICON_SVG: &str = include_str!("../../static/favicon.svg");
 
 pub fn router() -> Router<AppService> {
@@ -28,9 +30,41 @@ pub fn router() -> Router<AppService> {
             "/watchlists",
             get(watchlists_page).post(create_watchlist_form),
         )
+        .route("/partials/entries/mark-read", post(partial_mark_read))
+        .route(
+            "/partials/entries/{id}/toggle-read",
+            post(partial_toggle_read),
+        )
+        .route(
+            "/partials/entries/{id}/toggle-star",
+            post(partial_toggle_star),
+        )
+        .route("/partials/entries/{id}/dispatch", post(partial_dispatch))
+        .route(
+            "/partials/watchlists/refresh",
+            post(partial_refresh_all_watchlists),
+        )
+        .route("/partials/watchlists/preview", post(partial_preview_feed))
+        .route(
+            "/partials/watchlists/{id}/refresh",
+            post(partial_refresh_watchlist),
+        )
+        .route(
+            "/partials/watchlists/{id}/toggle",
+            post(partial_toggle_watchlist),
+        )
+        .route(
+            "/partials/watchlists/{id}/edit",
+            post(partial_edit_watchlist),
+        )
+        .route(
+            "/partials/watchlists/{id}",
+            delete(partial_delete_watchlist),
+        )
         .route("/favicon.svg", get(serve_favicon))
         .route("/static/app.css", get(serve_css))
         .route("/static/app.js", get(serve_js))
+        .route("/static/htmx.min.js", get(serve_htmx))
 }
 
 async fn serve_favicon() -> impl IntoResponse {
@@ -51,6 +85,16 @@ async fn serve_js() -> impl IntoResponse {
             "application/javascript; charset=utf-8",
         )],
         APP_JS,
+    )
+}
+
+async fn serve_htmx() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        HTMX_JS,
     )
 }
 
@@ -108,9 +152,19 @@ struct EntriesTemplate {
     all_url: String,
 }
 
+struct DispatchFeedback {
+    target_id: String,
+    ok: bool,
+    message: String,
+}
+
 impl EntriesTemplate {
     fn targets_for<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a TargetSummary> {
         self.targets.iter().filter(move |t| t.matches_entry(entry))
+    }
+
+    fn dispatch_feedback_for(&self, _target_id: &str) -> Option<&DispatchFeedback> {
+        None
     }
 }
 
@@ -122,6 +176,12 @@ struct EntryDetailTemplate {
     counts: EntryCounts,
     entry: Entry,
     targets: Vec<TargetSummary>,
+}
+
+impl EntryDetailTemplate {
+    fn dispatch_feedback_for(&self, _target_id: &str) -> Option<&DispatchFeedback> {
+        None
+    }
 }
 
 async fn entry_detail_page(
@@ -329,6 +389,12 @@ struct WatchlistsTemplate {
     error_banner: String,
 }
 
+impl WatchlistsTemplate {
+    fn edit_error_for(&self, _watchlist_id: &i64) -> Option<&str> {
+        None
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct WatchlistsPageQuery {
     error: Option<String>,
@@ -407,6 +473,399 @@ async fn create_watchlist_form(
                 url::form_urlencoded::byte_serialize(err.to_string().as_bytes()).collect();
             Ok(Redirect::to(&format!("/watchlists?error={encoded}")))
         }
+    }
+}
+
+// --- htmx HTML partial templates & handlers ---
+
+#[derive(Template)]
+#[template(path = "partials/entry_row_oob.html")]
+struct EntryRowPartialTemplate {
+    item: Entry,
+    status_param: String,
+    targets: Vec<TargetSummary>,
+    counts: EntryCounts,
+    dispatch_feedback: Option<DispatchFeedback>,
+}
+
+impl EntryRowPartialTemplate {
+    fn targets_for<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a TargetSummary> {
+        self.targets.iter().filter(move |t| t.matches_entry(entry))
+    }
+
+    fn dispatch_feedback_for(&self, target_id: &str) -> Option<&DispatchFeedback> {
+        self.dispatch_feedback
+            .as_ref()
+            .filter(|f| f.target_id == target_id)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "partials/entry_detail_oob.html")]
+struct EntryDetailPartialTemplate {
+    entry: Entry,
+    targets: Vec<TargetSummary>,
+    counts: EntryCounts,
+    dispatch_feedback: Option<DispatchFeedback>,
+}
+
+impl EntryDetailPartialTemplate {
+    fn dispatch_feedback_for(&self, target_id: &str) -> Option<&DispatchFeedback> {
+        self.dispatch_feedback
+            .as_ref()
+            .filter(|f| f.target_id == target_id)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "partials/watchlists_card_oob.html")]
+struct WatchlistsCardPartialTemplate {
+    watchlists: Vec<Watchlist>,
+    strict_mode: bool,
+    default_poll_interval_secs: i32,
+    counts: EntryCounts,
+    edit_error: Option<(i64, String)>,
+}
+
+impl WatchlistsCardPartialTemplate {
+    fn edit_error_for(&self, watchlist_id: &i64) -> Option<&str> {
+        self.edit_error
+            .as_ref()
+            .filter(|(id, _)| id == watchlist_id)
+            .map(|(_, msg)| msg.as_str())
+    }
+}
+
+#[derive(Template)]
+#[template(path = "partials/feed_preview.html")]
+struct FeedPreviewPartialTemplate {
+    feed_title: String,
+    entries: Vec<NewEntry>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct EntryPartialForm {
+    status: Option<String>,
+    view: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EntryDispatchForm {
+    target_id: String,
+    status: Option<String>,
+    view: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct MarkReadForm {
+    before_id: Option<String>,
+    watchlist_id: Option<String>,
+    tag: Option<String>,
+    query: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EditWatchlistForm {
+    title: String,
+    tag: Option<String>,
+    poll_interval_secs: Option<String>,
+    feed_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PreviewFeedForm {
+    feed_url: Option<String>,
+}
+
+fn render_entry_partial(
+    entry: Entry,
+    svc: &AppService,
+    counts: EntryCounts,
+    view: Option<&str>,
+    status: Option<&str>,
+    dispatch_feedback: Option<DispatchFeedback>,
+) -> Response {
+    if view == Some("detail") {
+        let targets = svc.matching_targets_for_entry(&entry);
+        HtmlTemplate(EntryDetailPartialTemplate {
+            entry,
+            targets,
+            counts,
+            dispatch_feedback,
+        })
+        .into_response()
+    } else {
+        let targets = svc.list_targets();
+        let status_param = EntryStatusFilter::from_param(status).as_str().to_string();
+        HtmlTemplate(EntryRowPartialTemplate {
+            item: entry,
+            status_param,
+            targets,
+            counts,
+            dispatch_feedback,
+        })
+        .into_response()
+    }
+}
+
+async fn render_watchlists_card_partial(
+    svc: &AppService,
+    edit_error: Option<(i64, String)>,
+) -> AppResult<Response> {
+    let watchlists = svc.list_watchlists().await?;
+    let counts = svc.entry_counts().await?;
+    let cfg = svc.config();
+    Ok(HtmlTemplate(WatchlistsCardPartialTemplate {
+        watchlists,
+        strict_mode: cfg.reconcile.mode == ReconcileMode::Strict,
+        default_poll_interval_secs: cfg.polling.default_interval_secs,
+        counts,
+        edit_error,
+    })
+    .into_response())
+}
+
+async fn partial_toggle_read(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Form(form): Form<EntryPartialForm>,
+) -> AppResult<Response> {
+    let current = svc.get_entry(id).await?;
+    let updated = svc
+        .update_entry(
+            id,
+            UpdateEntryInput {
+                is_read: Some(!current.is_read),
+                is_starred: None,
+            },
+        )
+        .await?;
+    let counts = svc.entry_counts().await?;
+    Ok(render_entry_partial(
+        updated,
+        &svc,
+        counts,
+        form.view.as_deref(),
+        form.status.as_deref(),
+        None,
+    ))
+}
+
+async fn partial_toggle_star(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Form(form): Form<EntryPartialForm>,
+) -> AppResult<Response> {
+    let current = svc.get_entry(id).await?;
+    let updated = svc
+        .update_entry(
+            id,
+            UpdateEntryInput {
+                is_read: None,
+                is_starred: Some(!current.is_starred),
+            },
+        )
+        .await?;
+    let counts = svc.entry_counts().await?;
+    Ok(render_entry_partial(
+        updated,
+        &svc,
+        counts,
+        form.view.as_deref(),
+        form.status.as_deref(),
+        None,
+    ))
+}
+
+async fn partial_dispatch(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Form(form): Form<EntryDispatchForm>,
+) -> AppResult<Response> {
+    let (entry, feedback) = match svc.dispatch_entry(id, &form.target_id).await {
+        Ok((receipt, updated_entry)) => (
+            updated_entry,
+            DispatchFeedback {
+                target_id: form.target_id,
+                ok: true,
+                message: receipt.message,
+            },
+        ),
+        Err(err) => {
+            let existing = svc.get_entry(id).await?;
+            (
+                existing,
+                DispatchFeedback {
+                    target_id: form.target_id,
+                    ok: false,
+                    message: err.to_string(),
+                },
+            )
+        }
+    };
+    let counts = svc.entry_counts().await?;
+    Ok(render_entry_partial(
+        entry,
+        &svc,
+        counts,
+        form.view.as_deref(),
+        form.status.as_deref(),
+        Some(feedback),
+    ))
+}
+
+async fn partial_mark_read(
+    State(svc): State<AppService>,
+    Form(form): Form<MarkReadForm>,
+) -> AppResult<Response> {
+    let input = BulkMarkReadInput {
+        entry_ids: None,
+        before_id: form
+            .before_id
+            .as_deref()
+            .and_then(|s| s.trim().parse::<i64>().ok()),
+        watchlist_id: form
+            .watchlist_id
+            .as_deref()
+            .and_then(|s| s.trim().parse::<i64>().ok()),
+        tag: form
+            .tag
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        query: form
+            .query
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    };
+    svc.bulk_mark_read(&input).await?;
+    Ok((
+        [(HeaderName::from_static("hx-refresh"), "true")],
+        StatusCode::OK,
+    )
+        .into_response())
+}
+
+async fn partial_refresh_all_watchlists(
+    State(svc): State<AppService>,
+) -> AppResult<Html<&'static str>> {
+    svc.refresh_all_watchlists().await?;
+    Ok(Html("Queued ✓"))
+}
+
+async fn partial_refresh_watchlist(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+) -> AppResult<Html<&'static str>> {
+    svc.refresh_watchlist(id).await?;
+    Ok(Html("Queued ✓"))
+}
+
+async fn partial_toggle_watchlist(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    let existing = svc.get_watchlist(id).await?;
+    svc.update_watchlist(
+        id,
+        UpdateWatchlistInput {
+            enabled: Some(!existing.enabled),
+            ..Default::default()
+        },
+    )
+    .await?;
+    render_watchlists_card_partial(&svc, None).await
+}
+
+async fn partial_edit_watchlist(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Form(form): Form<EditWatchlistForm>,
+) -> AppResult<Response> {
+    let poll_interval_secs = match form
+        .poll_interval_secs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match raw.parse::<i32>() {
+            Ok(secs) => Some(Some(secs)),
+            Err(_) => {
+                return render_watchlists_card_partial(
+                    &svc,
+                    Some((id, "invalid poll interval number".to_string())),
+                )
+                .await;
+            }
+        },
+        None => Some(None),
+    };
+
+    let tag = Some(
+        form.tag
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+    );
+    let feed_url = form
+        .feed_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let input = UpdateWatchlistInput {
+        title: Some(form.title.trim().to_string()),
+        feed_url,
+        site_url: None,
+        tag,
+        poll_interval_secs,
+        enabled: None,
+    };
+
+    match svc.update_watchlist(id, input).await {
+        Ok(_) => render_watchlists_card_partial(&svc, None).await,
+        Err(err) => render_watchlists_card_partial(&svc, Some((id, err.to_string()))).await,
+    }
+}
+
+async fn partial_delete_watchlist(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    svc.delete_watchlist(id).await?;
+    render_watchlists_card_partial(&svc, None).await
+}
+
+async fn partial_preview_feed(
+    State(svc): State<AppService>,
+    Form(form): Form<PreviewFeedForm>,
+) -> impl IntoResponse {
+    let feed_url = form.feed_url.unwrap_or_default();
+    let trimmed = feed_url.trim();
+    if trimmed.is_empty() {
+        return HtmlTemplate(FeedPreviewPartialTemplate {
+            feed_title: String::new(),
+            entries: Vec::new(),
+            error: Some("Enter a feed URL to preview.".to_string()),
+        });
+    }
+
+    match svc.preview_feed(trimmed).await {
+        Ok(mut parsed) => {
+            parsed.entries.truncate(8);
+            HtmlTemplate(FeedPreviewPartialTemplate {
+                feed_title: parsed.title.unwrap_or_else(|| "Untitled Feed".to_string()),
+                entries: parsed.entries,
+                error: None,
+            })
+        }
+        Err(err) => HtmlTemplate(FeedPreviewPartialTemplate {
+            feed_title: String::new(),
+            entries: Vec::new(),
+            error: Some(err.to_string()),
+        }),
     }
 }
 

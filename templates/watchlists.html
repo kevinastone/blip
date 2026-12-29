@@ -18,7 +18,7 @@
 </div>
 
 {% if !error_banner.is_empty() %}
-<div class="banner" style="border-color: var(--danger); color: var(--danger);">
+<div class="banner banner-danger">
   {{ error_banner }}
 </div>
 {% endif %}
@@ -47,136 +47,22 @@
     </div>
     <div class="form-actions">
       <button type="submit" class="btn btn-primary">+ Add Watchlist</button>
-      <button type="button" class="btn" data-action="preview-feed">Preview Feed</button>
+      <button
+        type="button"
+        class="btn"
+        hx-post="/partials/watchlists/preview"
+        hx-include="#add-feed-url"
+        hx-target="#feed-preview-result"
+        hx-swap="innerHTML"
+        hx-disabled-elt="this"
+        hx-indicator="#feed-preview-indicator"
+      >Preview Feed</button>
+      <span id="feed-preview-indicator" class="htmx-indicator text-muted text-xs">Fetching &amp; parsing feed…</span>
     </div>
   </form>
-  <div id="feed-preview-result" class="preview-box" hidden></div>
+  <div id="feed-preview-result" class="preview-box"></div>
 </section>
 {% endif %}
 
-<section class="card">
-  <h2 class="card-title">Configured Watchlists ({{ watchlists.len() }})</h2>
-  {% if watchlists.is_empty() %}
-  <div class="empty-state" style="padding: 24px 12px;">
-    No watchlists configured yet. Declare <code>watchlists:</code> in <code>blip.yaml</code> or add one above.
-  </div>
-  {% else %}
-  <div class="table-wrap">
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>Watchlist</th>
-          <th>Feed URL</th>
-          <th>Cadence</th>
-          <th>Last Poll</th>
-          <th>Unread</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for wl in watchlists %}
-        <tr>
-          <td>
-            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <a href="/?status=unread&amp;watchlist_id={{ wl.id }}" style="font-weight:600;">{{ wl.title }}</a>
-              {% if wl.managed_by_config %}
-              <span class="badge badge-config" title="Managed declaratively via config file">CONFIG</span>
-              {% endif %}
-              {% if !wl.enabled %}
-              <span class="badge badge-link">PAUSED</span>
-              {% endif %}
-              {% if let Some(tag) = &wl.tag %}
-              <span class="badge badge-tag">#{{ tag }}</span>
-              {% endif %}
-            </div>
-          </td>
-          <td class="url-cell" title="{{ wl.feed_url }}">{{ wl.feed_url }}</td>
-          <td class="meta-mono">{{ self::watchlist_interval_label(wl) }}</td>
-          <td>
-            <div>{{ self::watchlist_last_polled_label(wl) }}</div>
-            {% if let Some(last_error) = &wl.last_error %}
-            <div class="status-err" title="{{ last_error }}">⚠ {{ last_error }}</div>
-            {% else if wl.last_polled_at.is_some() %}
-            <div class="status-ok" style="font-size:11.5px;">Healthy</div>
-            {% endif %}
-          </td>
-          <td class="meta-mono">
-            <a href="/?status=unread&amp;watchlist_id={{ wl.id }}">{{ wl.unread_count }}</a>
-            <span style="color:var(--text-dim);">/ {{ wl.total_count }}</span>
-          </td>
-          <td>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button
-                type="button"
-                class="btn btn-sm"
-                data-action="refresh-watchlist"
-                data-watchlist-id="{{ wl.id }}"
-              >Poll</button>
-
-              {% if !strict_mode %}
-              <button
-                type="button"
-                class="btn btn-sm"
-                data-action="edit-watchlist"
-                data-watchlist-id="{{ wl.id }}"
-                {% if wl.managed_by_config %}disabled title="Edit in declarative config file"{% endif %}
-              >Edit</button>
-
-              <button
-                type="button"
-                class="btn btn-sm"
-                data-action="toggle-watchlist"
-                data-watchlist-id="{{ wl.id }}"
-                data-next-enabled="{% if wl.enabled %}false{% else %}true{% endif %}"
-              >{% if wl.enabled %}Pause{% else %}Resume{% endif %}</button>
-
-              <button
-                type="button"
-                class="btn btn-sm btn-danger"
-                data-action="delete-watchlist"
-                data-watchlist-id="{{ wl.id }}"
-                data-watchlist-title="{{ wl.title }}"
-                {% if wl.managed_by_config %}disabled title="Remove from declarative config file to delete"{% endif %}
-              >Delete</button>
-              {% endif %}
-            </div>
-          </td>
-        </tr>
-        {% if !strict_mode && !wl.managed_by_config %}
-        <tr class="edit-row" data-edit-row-for="{{ wl.id }}" hidden>
-          <td colspan="6">
-            <form class="watchlist-edit-form" data-watchlist-id="{{ wl.id }}">
-              <div class="form-grid">
-                <div class="form-field">
-                  <label for="edit-title-{{ wl.id }}">Title</label>
-                  <input type="text" id="edit-title-{{ wl.id }}" name="title" value="{{ wl.title }}" required>
-                </div>
-                <div class="form-field">
-                  <label for="edit-tag-{{ wl.id }}">Tag (optional)</label>
-                  <input type="text" id="edit-tag-{{ wl.id }}" name="tag" value="{{ wl.tag.as_deref().unwrap_or_default() }}" placeholder="tv, movies, isos…">
-                </div>
-                <div class="form-field">
-                  <label for="edit-interval-{{ wl.id }}">Poll Override (secs)</label>
-                  <input type="number" id="edit-interval-{{ wl.id }}" name="poll_interval_secs" min="30" value="{% if let Some(p) = wl.poll_interval_secs %}{{ p.as_secs() }}{% endif %}" placeholder="Inherit ({{ default_poll_interval_secs }}s)">
-                </div>
-                <div class="form-field">
-                  <label for="edit-url-{{ wl.id }}">Replace Feed URL (optional)</label>
-                  <input type="url" id="edit-url-{{ wl.id }}" name="feed_url" value="" placeholder="Leave blank to keep current URL">
-                </div>
-              </div>
-              <div class="form-actions" style="align-items:center;">
-                <button type="submit" class="btn btn-sm btn-primary">Save Changes</button>
-                <button type="button" class="btn btn-sm" data-action="cancel-edit-watchlist" data-watchlist-id="{{ wl.id }}">Cancel</button>
-                <span class="status-err edit-error" hidden></span>
-              </div>
-            </form>
-          </td>
-        </tr>
-        {% endif %}
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
-</section>
+{% include "partials/watchlists_card.html" %}
 {% endblock %}
