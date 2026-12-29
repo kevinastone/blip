@@ -1,11 +1,11 @@
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER};
 
-use super::parser::parse_feed_bytes;
 use crate::config::HttpClientConfig;
 use crate::domain::{CacheValidators, ParsedFeed, SecretFeedUrl, clean_opt_str};
 use crate::error::{AppError, AppResult};
 use crate::net::{base_http_client, read_body_limited, redact_reqwest_err};
+use blip_parser::{ParseError, parse_feed_bytes};
 
 const MAX_FEED_BODY_BYTES: usize = 16 * 1024 * 1024;
 const FEED_ACCEPT_HEADER: &str =
@@ -31,7 +31,7 @@ pub enum FetchError {
     #[error("network error: {0}")]
     Network(String),
     #[error("feed parse error: {0}")]
-    Parse(String),
+    Parse(#[from] ParseError),
 }
 
 #[derive(Clone)]

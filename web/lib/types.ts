@@ -64,6 +64,8 @@ export interface WatchlistRef {
   tag: string | null
 }
 
+export type EntrySummary = { plaintext: string } | { html: string }
+
 export interface EntryContent {
   guid: string
   title: string
@@ -75,7 +77,7 @@ export interface EntryContent {
   peers: number | null
   category: string | null
   infohash: string | null
-  summary: string | null
+  summary: EntrySummary | null
   published_at: string | null
 }
 

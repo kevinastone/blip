@@ -1,10 +1,26 @@
 use std::sync::OnceLock;
 
-use crate::domain::{EntryContent, HttpUrl, ParsedFeed, PayloadKind, PayloadUrl, SanitizedHtml};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
+use thiserror::Error;
+
+use crate::sanitize::{SanitizedHtml, truncate_utf8};
+use crate::types::{EntryContent, HttpUrl, ParsedFeed, PayloadKind, PayloadUrl, Summary};
+
+/// Error returned when a byte slice cannot be parsed as a supported RSS, Atom, or RDF feed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ParseError {
+    #[error("XML parse error: {0}")]
+    Xml(String),
+    #[error("unsupported root XML element <{0}>")]
+    UnsupportedRoot(String),
+    #[error("empty or unrecognized RSS/Atom feed")]
+    EmptyFeed,
+    #[error("truncated XML feed: unclosed element")]
+    Truncated,
+}
 
 #[derive(Debug, Clone)]
 struct RawLink {
@@ -49,7 +65,7 @@ struct FeedXmlParser {
 }
 
 /// Single-pass streaming XML parser for RSS 1.0/2.0, Atom 1.0, Torznab, Newznab, and Knaben feeds.
-pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
+pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, ParseError> {
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().trim_text(false);
 
@@ -79,7 +95,7 @@ pub fn parse_feed_bytes(bytes: &[u8]) -> Result<ParsedFeed, String> {
             }
             Ok(Event::End(_)) => state.close_tag(),
             Ok(Event::Eof) => break,
-            Err(err) => return Err(format!("XML parse error: {err}")),
+            Err(err) => return Err(ParseError::Xml(err.to_string())),
             _ => {}
         }
         buf.clear();
@@ -98,12 +114,12 @@ impl FeedXmlParser {
         self.text_buf.clear();
     }
 
-    fn open_tag(&mut self, e: &BytesStart<'_>, is_empty: bool) -> Result<(), String> {
+    fn open_tag(&mut self, e: &BytesStart<'_>, is_empty: bool) -> Result<(), ParseError> {
         let local = local_name(e.name().as_ref());
         if !self.seen_root {
             self.seen_root = true;
             if !matches!(local.as_str(), "rss" | "feed" | "rdf") {
-                return Err(format!("unsupported root XML element <{local}>"));
+                return Err(ParseError::UnsupportedRoot(local));
             }
         }
         self.stack.push(local);
@@ -202,12 +218,12 @@ impl FeedXmlParser {
         self.stack.pop();
     }
 
-    fn finish(self) -> Result<ParsedFeed, String> {
+    fn finish(self) -> Result<ParsedFeed, ParseError> {
         if !self.seen_root {
-            return Err("empty or unrecognized RSS/Atom feed".to_string());
+            return Err(ParseError::EmptyFeed);
         }
         if !self.stack.is_empty() {
-            return Err("truncated XML feed: unclosed element".to_string());
+            return Err(ParseError::Truncated);
         }
         Ok(ParsedFeed {
             title: self.feed_title,
@@ -295,7 +311,7 @@ impl RawItem {
             .and_then(parse_feed_datetime)
             .or_else(|| self.updated.as_deref().and_then(parse_feed_datetime));
 
-        let summary = raw_summary.and_then(SanitizedHtml::from_raw);
+        let summary = raw_summary.and_then(parse_summary);
 
         let guid = self
             .guid
@@ -563,186 +579,15 @@ fn decode_general_ref(r: &BytesRef<'_>, out: &mut String) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_knaben_cdata_and_escaped_description_links() {
-        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
-        <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
-          <channel>
-            <title><![CDATA[Knaben Search & Releases]]></title>
-            <link>https://knaben.org</link>
-            <image><title>Should Not Overwrite Channel Title</title></image>
-            <item>
-              <title><![CDATA[Ubuntu 24.04 LTS [amd64]]]></title>
-              <guid>knaben-3000000</guid>
-              <pubDate>Mon, 28 Dec 2026 12:30:00 GMT</pubDate>
-              <size>4294967296</size>
-              <description>&lt;p&gt;Source: &lt;a href="https://rss.knaben.org//3000000"&gt;Listing&lt;/a&gt;&lt;/p&gt;</description>
-              <enclosure url="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Ubuntu" type="application/x-bittorrent" />
-              <torznab:attr name="seeders" value="42" />
-              <torznab:attr name="leechers" value="7" />
-            </item>
-          </channel>
-        </rss>"#;
-
-        let feed = parse_feed_bytes(xml).expect("parse knaben feed");
-        assert_eq!(feed.title.as_deref(), Some("Knaben Search & Releases"));
-        assert_eq!(feed.entries.len(), 1);
-
-        let e = &feed.entries[0];
-        assert_eq!(e.title, "Ubuntu 24.04 LTS [amd64]");
-        assert_eq!(e.payload_kind, PayloadKind::Magnet);
-        assert_eq!(
-            e.download_url.as_deref(),
-            Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu")
-        );
-        assert_eq!(
-            e.entry_url.as_deref(),
-            Some("https://rss.knaben.org//3000000")
-        );
-        assert_eq!(e.size_bytes, Some(4_294_967_296));
-        assert_eq!(e.seeders, Some(42));
-        assert_eq!(e.peers, Some(7));
-        assert!(e.published_at.is_some());
-        assert!(
-            e.summary
-                .as_ref()
-                .unwrap()
-                .as_str()
-                .contains(r#"href="https://rss.knaben.org//3000000""#)
-        );
+fn parse_summary(raw: &str) -> Option<Summary> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
     }
-
-    #[test]
-    fn parses_atom_feed_with_enclosure_and_ignores_nested_author_tags() {
-        let xml = br#"<?xml version="1.0" encoding="utf-8"?>
-        <feed xmlns="http://www.w3.org/2005/Atom">
-          <title>Debian Releases</title>
-          <link rel="self" href="https://example.org/feed.atom" />
-          <link rel="alternate" href="https://example.org/" />
-          <entry>
-            <author><name>Release Team</name><uri>https://example.org/team</uri></author>
-            <id>tag:example.org,2026:debian-13</id>
-            <title>Debian 13.1 &#x2014; Stable</title>
-            <updated>2026-12-28T15:00:00Z</updated>
-            <link rel="alternate" href="https://example.org/releases/13.1" />
-            <link rel="enclosure" href="https://example.org/dl/debian-13.1.torrent" type="application/x-bittorrent" length="700000000" />
-            <category term="linux" label="Linux ISOs" />
-            <summary>Short summary</summary>
-            <content type="html">&lt;p&gt;Full &lt;strong&gt;release notes&lt;/strong&gt;&lt;/p&gt;</content>
-          </entry>
-        </feed>"#;
-
-        let feed = parse_feed_bytes(xml).expect("parse atom");
-        assert_eq!(feed.title.as_deref(), Some("Debian Releases"));
-        assert_eq!(feed.entries.len(), 1);
-
-        let e = &feed.entries[0];
-        assert_eq!(e.guid, "tag:example.org,2026:debian-13");
-        assert_eq!(e.title, "Debian 13.1 \u{2014} Stable");
-        assert_eq!(e.payload_kind, PayloadKind::Torrent);
-        assert_eq!(
-            e.download_url.as_deref(),
-            Some("https://example.org/dl/debian-13.1.torrent")
-        );
-        assert_eq!(
-            e.entry_url.as_deref(),
-            Some("https://example.org/releases/13.1")
-        );
-        assert_eq!(e.category.as_deref(), Some("Linux ISOs"));
-        assert_eq!(e.size_bytes, Some(700_000_000));
-        assert!(
-            e.summary
-                .as_ref()
-                .unwrap()
-                .as_str()
-                .contains("<strong>release notes</strong>")
-        );
-    }
-
-    #[test]
-    fn synthesizes_magnet_from_infohash_and_handles_magnet_in_guid() {
-        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
-        <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
-          <channel>
-            <title>Infohash &amp; Magnet GUID</title>
-            <item>
-              <title>From Infohash</title>
-              <guid>hash-only-1</guid>
-              <torznab:attr name="infohash" value="abcdef0123456789abcdef0123456789abcdef01" />
-            </item>
-            <item>
-              <title>Magnet In Guid</title>
-              <guid>magnet:?xt=urn:btih:1111222233334444555566667777888899990000</guid>
-            </item>
-          </channel>
-        </rss>"#;
-
-        let feed = parse_feed_bytes(xml).expect("parse infohash feed");
-        assert_eq!(feed.entries.len(), 2);
-        assert_eq!(feed.entries[0].payload_kind, PayloadKind::Magnet);
-        assert!(
-            feed.entries[0]
-                .download_url
-                .as_deref()
-                .unwrap()
-                .starts_with("magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01")
-        );
-        assert_eq!(feed.entries[1].payload_kind, PayloadKind::Magnet);
-        assert_eq!(
-            feed.entries[1].download_url.as_deref(),
-            Some("magnet:?xt=urn:btih:1111222233334444555566667777888899990000")
-        );
-    }
-
-    #[test]
-    fn parses_rdf_rss1_sibling_items_and_media_group() {
-        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
-        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/">
-          <channel>
-            <title>RDF Feed</title>
-            <link>https://rdf.example.org</link>
-          </channel>
-          <item>
-            <title>RDF Release</title>
-            <link>https://rdf.example.org/item/1</link>
-            <dc:date>2026-12-28</dc:date>
-            <media:group>
-              <media:content url="https://rdf.example.org/dl/1.nzb" type="application/x-nzb" fileSize="123456" />
-            </media:group>
-          </item>
-        </rdf:RDF>"#;
-
-        let feed = parse_feed_bytes(xml).expect("parse rdf");
-        assert_eq!(feed.title.as_deref(), Some("RDF Feed"));
-        assert_eq!(feed.entries.len(), 1);
-        assert_eq!(feed.entries[0].payload_kind, PayloadKind::Nzb);
-        assert_eq!(feed.entries[0].size_bytes, Some(123_456));
-        assert_eq!(
-            feed.entries[0].entry_url.as_deref(),
-            Some("https://rdf.example.org/item/1")
-        );
-        assert!(feed.entries[0].published_at.is_some());
-    }
-
-    #[test]
-    fn rejects_non_feed_html_and_malformed_xml() {
-        assert!(parse_feed_bytes(b"<html><body>Not a feed</body></html>").is_err());
-        assert!(parse_feed_bytes(b"<rss><channel><item><title>unclosed").is_err());
-        assert!(parse_feed_bytes(b"").is_err());
-    }
-
-    #[test]
-    fn parses_various_feed_datetime_formats() {
-        assert!(parse_feed_datetime("2026-12-28T15:00:00Z").is_some());
-        assert!(parse_feed_datetime("Mon, 28 Dec 2026 12:00:00 +0000").is_some());
-        assert!(parse_feed_datetime("Mon, 28 Dec 2026 12:00:00 GMT").is_some());
-        assert!(parse_feed_datetime("Mon, 28 Dec 2026 12:00:00 UTC").is_some());
-        assert!(parse_feed_datetime("2026-12-28 12:00:00").is_some());
-        assert!(parse_feed_datetime("2026-12-28").is_some());
-        assert!(parse_feed_datetime("not-a-date").is_none());
+    if trimmed.contains('<') {
+        SanitizedHtml::from_raw(trimmed).map(Summary::Html)
+    } else {
+        let bounded = truncate_utf8(trimmed, SanitizedHtml::DEFAULT_MAX_INPUT_BYTES);
+        Some(Summary::PlainText(bounded.to_string()))
     }
 }

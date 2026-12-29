@@ -23,6 +23,7 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
 COPY src ./src
 COPY --from=frontend /app/dist ./dist
 

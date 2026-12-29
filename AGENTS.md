@@ -10,6 +10,7 @@ Guidance for AI coding agents working in `blip`.
 
 ```text
 blip/
+├── crates/blip-parser/ # Standalone RSS/Atom/RDF/Torznab/Newznab XML feed parser crate
 ├── src/                # Rust backend (domain, config, storage, ingest, dispatch, http, service, metrics)
 ├── tests/integration/  # Rust integration tests (SQLite + PostgreSQL)
 ├── web/                # SvelteKit static SPA (Svelte 5 + TS + Tailwind v4 under web/routes/)

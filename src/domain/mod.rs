@@ -1,8 +1,9 @@
 mod types;
 
-pub use types::{
-    HttpUrl, NonEmptyString, PayloadUrl, PollInterval, SanitizedHtml, SecretFeedUrl, clean_opt_str,
+pub use blip_parser::{
+    EntryContent, HttpUrl, ParsedFeed, PayloadKind, PayloadUrl, SanitizedHtml, Summary,
 };
+pub use types::{NonEmptyString, PollInterval, SecretFeedUrl, clean_opt_str};
 
 use std::ops::Deref;
 use std::str::FromStr;
@@ -13,35 +14,6 @@ use serde_with::{DefaultOnError, DisplayFromStr, NoneAsEmptyString, PickFirst, s
 
 fn default_true() -> bool {
     true
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PayloadKind {
-    Magnet,
-    Nzb,
-    Torrent,
-    Link,
-}
-
-impl PayloadKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Magnet => "magnet",
-            Self::Nzb => "nzb",
-            Self::Torrent => "torrent",
-            Self::Link => "link",
-        }
-    }
-
-    pub fn from_db(s: &str) -> Self {
-        match s {
-            "magnet" => Self::Magnet,
-            "nzb" => Self::Nzb,
-            "torrent" => Self::Torrent,
-            _ => Self::Link,
-        }
-    }
 }
 
 /// Conditional HTTP caching headers (`ETag` / `Last-Modified`) tracked internally per watchlist.
@@ -155,32 +127,6 @@ pub struct WatchlistRef {
     pub tag: Option<String>,
 }
 
-/// Release/article content parsed from a feed item and stored on an [`Entry`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EntryContent {
-    pub guid: String,
-    pub title: String,
-    pub entry_url: Option<HttpUrl>,
-    pub download_url: Option<PayloadUrl>,
-    pub payload_kind: PayloadKind,
-    pub size_bytes: Option<i64>,
-    pub seeders: Option<i32>,
-    pub peers: Option<i32>,
-    pub category: Option<String>,
-    pub infohash: Option<String>,
-    pub summary: Option<SanitizedHtml>,
-    pub published_at: Option<DateTime<Utc>>,
-}
-
-impl EntryContent {
-    pub fn primary_action_url(&self) -> Option<&str> {
-        self.download_url
-            .as_ref()
-            .map(PayloadUrl::as_str)
-            .or_else(|| self.entry_url.as_ref().map(HttpUrl::as_str))
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
     pub id: i64,
@@ -204,12 +150,6 @@ impl Entry {
     pub fn effective_time(&self) -> DateTime<Utc> {
         self.content.published_at.unwrap_or(self.discovered_at)
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ParsedFeed {
-    pub title: Option<String>,
-    pub entries: Vec<EntryContent>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

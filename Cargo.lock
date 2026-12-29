@@ -495,15 +495,14 @@ dependencies = [
 name = "blip"
 version = "0.2.0"
 dependencies = [
- "ammonia",
  "anyhow",
  "async-trait",
  "axum",
+ "blip-parser",
  "chrono",
  "figment",
  "http-body-util",
  "nutype",
- "quick-xml",
  "rand 0.10.5",
  "regex",
  "reqwest",
@@ -523,6 +522,20 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "wiremock",
+]
+
+[[package]]
+name = "blip-parser"
+version = "0.2.0"
+dependencies = [
+ "ammonia",
+ "chrono",
+ "nutype",
+ "quick-xml",
+ "regex",
+ "serde",
+ "thiserror",
+ "url",
 ]
 
 [[package]]

@@ -4,7 +4,7 @@ use blip::config::{DatabaseConfig, MaxConnections, ReconcileMode};
 use blip::domain::{
     BulkMarkReadInput, CacheValidators, EntryContent, EntryFilter, EntryScope, EntryStatusFilter,
     HttpUrl, Pagination, ParsedFeed, PayloadKind, PollInterval, PollOutcome, PollRecord,
-    SanitizedHtml, SecretFeedUrl, WatchlistSpec,
+    SecretFeedUrl, Summary, WatchlistSpec,
 };
 use blip::storage::Store;
 
@@ -121,7 +121,7 @@ pub async fn run_window_retention_for_database(db_url: &str) {
             peers: Some(2),
             category: None,
             infohash: None,
-            summary: SanitizedHtml::from_raw("<p>Initial summary</p>"),
+            summary: Summary::from_raw_html("<p>Initial summary</p>"),
             published_at: Some(now - TimeDelta::minutes(1050 - i)),
         })
         .collect();
