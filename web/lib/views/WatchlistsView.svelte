@@ -220,6 +220,10 @@
   }
 </script>
 
+<svelte:head>
+  <title>Watchlists — blip</title>
+</svelte:head>
+
 {#if status}
   <div
     class="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2.5 text-[13px] text-muted"

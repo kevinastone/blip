@@ -17,6 +17,7 @@
     defaultSort: EntrySortOrder
     watchlists: Watchlist[]
     targets: TargetSummary[]
+    unreadCount?: number
     refreshToken: number
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
@@ -27,10 +28,19 @@
     defaultSort,
     watchlists,
     targets,
+    unreadCount = 0,
     refreshToken,
     onCountsChange,
     onWatchlistsRefresh,
   }: Props = $props()
+
+  let pageTitle = $derived(
+    query.starred
+      ? 'Starred Releases'
+      : query.status === 'unread'
+        ? `Unread (${unreadCount})`
+        : 'All Releases',
+  )
 
   let entries = $state<Entry[]>([])
   let totalMatching = $state(0)
@@ -264,6 +274,10 @@
     }
   }
 </script>
+
+<svelte:head>
+  <title>{pageTitle} — blip</title>
+</svelte:head>
 
 <svelte:window onkeydown={handleKeydown} />
 

@@ -13,7 +13,6 @@
   let targets = $state<TargetSummary[]>([])
   let counts = $state<EntryCounts>({ unread: 0, starred: 0, total: 0 })
   let showKbd = $state(false)
-  let detailTitle = $state('')
   let refreshToken = $state(0)
 
   async function loadShellData() {
@@ -59,22 +58,6 @@
             : 'all',
   )
 
-  $effect(() => {
-    let title = 'blip'
-    if (router.current.name === 'watchlists') {
-      title = 'Watchlists — blip'
-    } else if (router.current.name === 'entry') {
-      title = detailTitle ? `${detailTitle} — blip` : 'Entry — blip'
-    } else if (activeNav === 'starred') {
-      title = 'Starred Releases — blip'
-    } else if (activeNav === 'all') {
-      title = 'All Releases — blip'
-    } else {
-      title = `Unread (${counts.unread}) — blip`
-    }
-    document.title = title
-  })
-
   function handleGlobalKeydown(ev: KeyboardEvent) {
     const tag = (ev.target as HTMLElement | null)?.tagName ?? ''
     if (
@@ -113,6 +96,7 @@
       defaultSort={status?.default_sort ?? 'newest'}
       {watchlists}
       {targets}
+      unreadCount={counts.unread}
       {refreshToken}
       onCountsChange={(c) => (counts = c)}
       onWatchlistsRefresh={refreshWatchlists}
@@ -123,7 +107,6 @@
       {targets}
       onCountsChange={(c) => (counts = c)}
       onWatchlistsRefresh={refreshWatchlists}
-      onTitleChange={(t) => (detailTitle = t)}
     />
   {:else}
     <WatchlistsView {status} {watchlists} onChanged={handleWatchlistsChanged} />

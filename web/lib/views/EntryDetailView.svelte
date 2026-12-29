@@ -10,10 +10,9 @@
     targets: TargetSummary[]
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
-    onTitleChange: (title: string) => void
   }
 
-  let { entryId, targets, onCountsChange, onWatchlistsRefresh, onTitleChange }: Props = $props()
+  let { entryId, targets, onCountsChange, onWatchlistsRefresh }: Props = $props()
 
   let entry = $state<Entry | null>(null)
   let loading = $state(true)
@@ -32,7 +31,6 @@
       .then((data) => {
         if (cancelled) return
         entry = data
-        onTitleChange(data.title)
       })
       .catch((err) => {
         if (cancelled) return
@@ -102,6 +100,10 @@
     }, 1500)
   }
 </script>
+
+<svelte:head>
+  <title>{entry ? `${entry.title} — blip` : 'Entry — blip'}</title>
+</svelte:head>
 
 {#if loading}
   <div class="mt-3.5 rounded-lg border border-border bg-elevated px-5 py-11 text-center text-muted">
