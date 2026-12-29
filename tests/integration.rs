@@ -153,7 +153,7 @@ async fn declarative_reconcile_inheritance_and_strict_pruning() {
         min_connections: 1,
     };
 
-    let store = Store::connect_and_migrate(&db_cfg, PollInterval::DEFAULT)
+    let store = Store::connect_and_migrate(&db_cfg, PollInterval::default())
         .await
         .expect("migrate sqlite");
 
@@ -1229,7 +1229,7 @@ async fn watchlist_inline_edit_ui_and_patch_clear_fields() {
     let mut cfg = AppConfig::default();
     cfg.database.url = format!("sqlite://{}?mode=rwc", db_path.display());
     cfg.polling.enabled = false;
-    cfg.polling.default_interval_secs = PollInterval::DEFAULT;
+    cfg.polling.default_interval_secs = PollInterval::default();
 
     let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
         .await
@@ -1534,7 +1534,7 @@ async fn run_window_retention_for_database(db_url: &str) {
         max_connections: 2,
         min_connections: 1,
     };
-    let store = Store::connect_and_migrate(&db_cfg, PollInterval::DEFAULT)
+    let store = Store::connect_and_migrate(&db_cfg, PollInterval::default())
         .await
         .unwrap();
     // Clean any prior watchlists if sharing a persistent test Postgres instance

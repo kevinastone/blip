@@ -148,7 +148,9 @@ impl EditWatchlistForm {
                 let secs = raw
                     .parse::<i32>()
                     .map_err(|_| "invalid poll interval number".to_string())?;
-                Some(Some(PollInterval::try_new(secs)?))
+                Some(Some(
+                    PollInterval::try_new(secs).map_err(|e| e.to_string())?,
+                ))
             }
             None => Some(None),
         };

@@ -176,7 +176,7 @@ impl Default for PollingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            default_interval_secs: PollInterval::DEFAULT,
+            default_interval_secs: PollInterval::default(),
             tick_secs: TickSecs::default(),
             concurrency: PollConcurrency::default(),
             jitter_ratio: JitterRatio::default(),

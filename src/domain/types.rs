@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::OnceLock;
 
-use serde::de::{self, Visitor};
+use nutype::nutype;
+use serde::de;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::mask_sensitive_url;
@@ -88,125 +89,119 @@ impl<'de> Deserialize<'de> for SecretFeedUrl {
     }
 }
 
-macro_rules! define_validated_url {
-    ($(#[$meta:meta])* $name:ident, [$($scheme:literal),+], $err_msg:literal) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
-        #[serde(transparent)]
-        pub struct $name(String);
-
-        impl $name {
-            pub fn parse(raw: &str) -> Option<Self> {
-                Self::try_parse(raw).ok()
-            }
-
-            pub fn try_parse(raw: &str) -> Result<Self, &'static str> {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    return Err($err_msg);
-                }
-                let parsed = url::Url::parse(trimmed).map_err(|_| $err_msg)?;
-                if matches!(parsed.scheme(), $($scheme)|+) {
-                    Ok(Self(trimmed.to_string()))
-                } else {
-                    Err($err_msg)
-                }
-            }
-
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-
-            pub fn into_inner(self) -> String {
-                self.0
-            }
-        }
-
-        impl AsRef<str> for $name {
-            fn as_ref(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl std::ops::Deref for $name {
-            type Target = str;
-
-            fn deref(&self) -> &Self::Target {
-                &self.0
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(&self.0)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let raw = String::deserialize(deserializer)?;
-                Self::try_parse(&raw).map_err(de::Error::custom)
-            }
-        }
-    };
+fn is_valid_url_scheme(raw: &str, allowed: &[&str]) -> bool {
+    !raw.is_empty()
+        && url::Url::parse(raw)
+            .map(|u| allowed.contains(&u.scheme()))
+            .unwrap_or(false)
 }
 
-define_validated_url!(
-    /// A validated `http://` or `https://` URL (rejects `javascript:`, `data:`, `file:`, etc.).
-    HttpUrl,
-    ["http", "https"],
-    "URL must use http:// or https:// scheme"
-);
+/// A validated `http://` or `https://` URL (rejects `javascript:`, `data:`, `file:`, etc.).
+#[nutype(
+    sanitize(trim),
+    validate(predicate = |s| is_valid_url_scheme(s, &["http", "https"])),
+    derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Hash,
+        Display,
+        AsRef,
+        Into,
+        Serialize,
+        Deserialize,
+    )
+)]
+pub struct HttpUrl(String);
 
-define_validated_url!(
-    /// A validated `http://`, `https://`, or `magnet:` download/enclosure URL.
-    PayloadUrl,
-    ["http", "https", "magnet"],
-    "download URL must use http://, https://, or magnet: scheme"
-);
+impl HttpUrl {
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::try_new(raw).ok()
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.as_ref()
+    }
+}
+
+impl std::ops::Deref for HttpUrl {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+/// A validated `http://`, `https://`, or `magnet:` download/enclosure URL.
+#[nutype(
+    sanitize(trim),
+    validate(predicate = |s| is_valid_url_scheme(s, &["http", "https", "magnet"])),
+    derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Hash,
+        Display,
+        AsRef,
+        Into,
+        Serialize,
+        Deserialize,
+    )
+)]
+pub struct PayloadUrl(String);
+
+impl PayloadUrl {
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::try_new(raw).ok()
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.as_ref()
+    }
+}
+
+impl std::ops::Deref for PayloadUrl {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
 
 /// A validated polling interval guaranteed to be at least [`PollInterval::MIN_SECS`] seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
+#[nutype(
+    validate(greater_or_equal = 30),
+    default = 1800,
+    derive(
+        Debug,
+        Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        PartialOrd,
+        Ord,
+        Hash,
+        Default,
+        Display,
+        FromStr,
+        Into,
+        Serialize,
+        Deserialize,
+    )
+)]
 pub struct PollInterval(i32);
 
 impl PollInterval {
     pub const MIN_SECS: i32 = 30;
-    pub const DEFAULT: Self = Self(1800);
-
-    pub fn try_new(secs: i32) -> Result<Self, String> {
-        if secs < Self::MIN_SECS {
-            Err(format!("poll_interval_secs must be >= {}", Self::MIN_SECS))
-        } else {
-            Ok(Self(secs))
-        }
-    }
 
     pub fn from_secs_clamped(secs: i32) -> Self {
-        Self(secs.max(Self::MIN_SECS))
+        Self::try_new(secs.max(Self::MIN_SECS)).expect("clamped above MIN_SECS")
     }
 
-    pub const fn as_secs(self) -> i32 {
-        self.0
-    }
-}
-
-impl Default for PollInterval {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-impl fmt::Display for PollInterval {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for PollInterval {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let secs = i32::deserialize(deserializer)?;
-        Self::try_new(secs).map_err(de::Error::custom)
+    pub fn as_secs(self) -> i32 {
+        self.into_inner()
     }
 }
 
@@ -366,68 +361,6 @@ where
     }
 }
 
-pub(crate) fn deserialize_opt_poll_interval<'de, D>(
-    deserializer: D,
-) -> Result<Option<PollInterval>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct OptIntervalVisitor;
-
-    impl<'de> Visitor<'de> for OptIntervalVisitor {
-        type Value = Option<PollInterval>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an integer poll interval in seconds, numeric string, or null")
-        }
-
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
-            d.deserialize_any(self)
-        }
-
-        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-            let secs = i32::try_from(v).map_err(|_| E::custom("poll interval out of range"))?;
-            PollInterval::try_new(secs).map(Some).map_err(E::custom)
-        }
-
-        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-            let secs = i32::try_from(v).map_err(|_| E::custom("poll interval out of range"))?;
-            PollInterval::try_new(secs).map(Some).map_err(E::custom)
-        }
-
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            let trimmed = v.trim();
-            if trimmed.is_empty() {
-                return Ok(None);
-            }
-            let secs = trimmed
-                .parse::<i32>()
-                .map_err(|_| E::custom("invalid poll interval number"))?;
-            PollInterval::try_new(secs).map(Some).map_err(E::custom)
-        }
-    }
-
-    deserializer.deserialize_any(OptIntervalVisitor)
-}
-
-pub(crate) fn deserialize_double_option<'de, T, D>(
-    deserializer: D,
-) -> Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: Deserializer<'de>,
-{
-    Deserialize::deserialize(deserializer).map(Some)
-}
-
 pub(crate) fn deserialize_double_opt_trimmed<'de, D>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error>
@@ -436,142 +369,4 @@ where
 {
     let inner = Option::<String>::deserialize(deserializer)?;
     Ok(Some(clean_opt_str(inner.as_deref())))
-}
-
-pub(crate) fn deserialize_opt_i64_lenient<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct OptI64Visitor;
-
-    impl<'de> Visitor<'de> for OptI64Visitor {
-        type Value = Option<i64>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an optional integer")
-        }
-
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
-            d.deserialize_any(self)
-        }
-
-        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-            Ok(Some(v))
-        }
-
-        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-            i64::try_from(v)
-                .map(Some)
-                .map_err(|_| E::custom("integer out of range"))
-        }
-
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            let trimmed = v.trim();
-            if trimmed.is_empty() {
-                Ok(None)
-            } else {
-                Ok(trimmed.parse::<i64>().ok())
-            }
-        }
-    }
-
-    deserializer.deserialize_any(OptI64Visitor)
-}
-
-pub(crate) fn deserialize_opt_u64_lenient<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct OptU64Visitor;
-
-    impl<'de> Visitor<'de> for OptU64Visitor {
-        type Value = Option<u64>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an optional non-negative integer")
-        }
-
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
-            d.deserialize_any(self)
-        }
-
-        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-            Ok(Some(v))
-        }
-
-        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-            Ok(u64::try_from(v).ok())
-        }
-
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            let trimmed = v.trim();
-            if trimmed.is_empty() {
-                Ok(None)
-            } else {
-                Ok(trimmed.parse::<u64>().ok())
-            }
-        }
-    }
-
-    deserializer.deserialize_any(OptU64Visitor)
-}
-
-pub(crate) fn deserialize_opt_bool_lenient<'de, D>(
-    deserializer: D,
-) -> Result<Option<bool>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct OptBoolVisitor;
-
-    impl<'de> Visitor<'de> for OptBoolVisitor {
-        type Value = Option<bool>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an optional boolean")
-        }
-
-        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-            Ok(None)
-        }
-
-        fn visit_some<D2: Deserializer<'de>>(self, d: D2) -> Result<Self::Value, D2::Error> {
-            d.deserialize_any(self)
-        }
-
-        fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
-            Ok(Some(v))
-        }
-
-        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-            match v.trim().to_ascii_lowercase().as_str() {
-                "" => Ok(None),
-                "true" | "1" | "yes" | "on" => Ok(Some(true)),
-                "false" | "0" | "no" | "off" => Ok(Some(false)),
-                _ => Ok(None),
-            }
-        }
-    }
-
-    deserializer.deserialize_any(OptBoolVisitor)
 }
