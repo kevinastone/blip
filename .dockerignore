@@ -12,4 +12,5 @@ tests
 .env
 charts
 biome.json
+AGENTS.md
 README.md
