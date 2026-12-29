@@ -7,7 +7,7 @@ use crate::domain::{
     UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
 };
 use crate::error::{AppError, AppResult};
-use crate::ingest::{FeedFetcher, PollerHandle};
+use crate::ingest::{FeedFetcher, PollEvent, PollerHandle};
 use crate::metrics::MetricsRegistry;
 use crate::storage::Store;
 
@@ -46,6 +46,10 @@ impl AppService {
 
     pub fn metrics(&self) -> &MetricsRegistry {
         &self.metrics
+    }
+
+    pub fn subscribe_poll_events(&self) -> tokio::sync::broadcast::Receiver<PollEvent> {
+        self.poller.subscribe()
     }
 
     pub fn backend_name(&self) -> &'static str {

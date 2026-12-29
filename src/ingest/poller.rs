@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
 use rand::RngExt;
-use tokio::sync::{Notify, Semaphore};
+use serde::Serialize;
+use tokio::sync::{Notify, Semaphore, broadcast};
 use tokio::task::JoinSet;
 
 use super::fetcher::{FeedFetcher, FetchError, FetchResult};
@@ -12,17 +13,25 @@ use crate::domain::{DueWatchlist, PollOutcome, PollOutcomeKind, PollRecord};
 use crate::metrics::MetricsRegistry;
 use crate::storage::Store;
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PollEvent {
+    pub polled: usize,
+}
+
 #[derive(Clone)]
 pub struct PollerHandle {
     wake: Arc<Notify>,
     metrics: MetricsRegistry,
+    events: broadcast::Sender<PollEvent>,
 }
 
 impl PollerHandle {
     pub fn new() -> Self {
+        let (events, _) = broadcast::channel(32);
         Self {
             wake: Arc::new(Notify::new()),
             metrics: MetricsRegistry::new(),
+            events,
         }
     }
 
@@ -32,6 +41,14 @@ impl PollerHandle {
 
     pub fn metrics(&self) -> &MetricsRegistry {
         &self.metrics
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<PollEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn notify_polled(&self, polled: usize) {
+        let _ = self.events.send(PollEvent { polled });
     }
 }
 
@@ -52,10 +69,9 @@ pub fn spawn_background_workers(
     if polling_cfg.enabled {
         let poll_store = store.clone();
         let poll_fetcher = fetcher;
-        let wake = handle.wake.clone();
-        let poll_metrics = handle.metrics.clone();
+        let poll_handle = handle.clone();
         tokio::spawn(async move {
-            run_poller_loop(poll_store, poll_fetcher, polling_cfg, wake, poll_metrics).await;
+            run_poller_loop(poll_store, poll_fetcher, polling_cfg, poll_handle).await;
         });
     } else {
         tracing::info!("background feed polling disabled by configuration");
@@ -76,8 +92,7 @@ async fn run_poller_loop(
     store: Store,
     fetcher: FeedFetcher,
     cfg: PollingConfig,
-    wake: Arc<Notify>,
-    metrics: MetricsRegistry,
+    handle: PollerHandle,
 ) {
     let semaphore = Arc::new(Semaphore::new(cfg.concurrency.into_inner()));
     let mut ticker = tokio::time::interval(Duration::from_secs(cfg.tick_secs.into_inner()));
@@ -93,13 +108,21 @@ async fn run_poller_loop(
     loop {
         tokio::select! {
             _ = ticker.tick() => {}
-            _ = wake.notified() => {}
+            _ = handle.wake.notified() => {}
         }
 
-        if let Err(err) =
-            poll_due_batch_with_metrics(&store, &fetcher, &cfg, &semaphore, Some(&metrics)).await
+        match poll_due_batch_with_metrics(
+            &store,
+            &fetcher,
+            &cfg,
+            &semaphore,
+            Some(handle.metrics()),
+        )
+        .await
         {
-            tracing::error!(error = %err, "error while polling due watchlists");
+            Ok(polled) if polled > 0 => handle.notify_polled(polled),
+            Ok(_) => {}
+            Err(err) => tracing::error!(error = %err, "error while polling due watchlists"),
         }
     }
 }

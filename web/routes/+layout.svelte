@@ -15,7 +15,8 @@
   let showKbd = $state(false)
 
   onMount(() => {
-    shell.load()
+    void shell.load()
+    return shell.subscribeToEvents()
   })
 
   let activeNav = $derived.by<'unread' | 'starred' | 'all' | 'watchlists'>(() => {

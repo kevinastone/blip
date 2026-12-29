@@ -6,14 +6,14 @@ import type {
   Watchlist,
 } from './types'
 
-class ShellState {
+export class ShellState {
   status = $state<StatusResponse | null>(null)
   watchlists = $state<Watchlist[]>([])
   targets = $state<TargetSummary[]>([])
   counts = $state<EntryCounts>({ unread: 0, starred: 0, total: 0 })
   refreshToken = $state(0)
 
-  async load() {
+  async load(): Promise<void> {
     const [st, wls, tgts] = await Promise.all([
       api.getStatus(),
       api.listWatchlists(),
@@ -25,7 +25,7 @@ class ShellState {
     this.targets = tgts
   }
 
-  async refreshWatchlists() {
+  async refreshWatchlists(): Promise<void> {
     try {
       this.watchlists = await api.listWatchlists()
     } catch {
@@ -33,20 +33,57 @@ class ShellState {
     }
   }
 
-  async reloadWatchlistsAndStatus() {
+  async reloadWatchlistsAndStatus(): Promise<void> {
     const [st, wls] = await Promise.all([api.getStatus(), api.listWatchlists()])
     this.status = st
     this.counts = st.counts
     this.watchlists = wls
   }
 
-  setCounts(next: EntryCounts) {
+  setCounts(next: EntryCounts): void {
     this.counts = next
   }
 
-  triggerRefresh() {
+  async triggerRefresh(): Promise<void> {
     this.refreshToken += 1
-    this.refreshWatchlists()
+    try {
+      await this.reloadWatchlistsAndStatus()
+    } catch {
+      // ignore transient background refresh failures
+    }
+  }
+
+  subscribeToEvents(): () => void {
+    if (typeof EventSource === 'undefined') {
+      return () => {}
+    }
+
+    let pendingRefresh = false
+    const source = new EventSource('/api/v1/events')
+
+    const onPolled = () => {
+      if (document.visibilityState === 'hidden') {
+        pendingRefresh = true
+        return
+      }
+      void this.triggerRefresh()
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && pendingRefresh) {
+        pendingRefresh = false
+        void this.triggerRefresh()
+      }
+    }
+
+    source.addEventListener('polled', onPolled)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
+    return () => {
+      source.removeEventListener('polled', onPolled)
+      source.close()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }
 }
 

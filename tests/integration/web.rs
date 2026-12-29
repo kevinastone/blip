@@ -245,3 +245,49 @@ async fn embedded_vite_spa_assets_fallback_and_strict_csp() {
         .unwrap();
     assert_eq!(fav_resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn sse_events_stream_delivers_polled_notifications() {
+    let mut cfg = AppConfig::default();
+    cfg.database.url = "sqlite::memory:".to_string();
+    cfg.polling.enabled = false;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .unwrap();
+    let fetcher = FeedFetcher::new(&cfg.http).unwrap();
+    let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
+    let poller = blip::ingest::PollerHandle::new();
+    let svc = AppService::new(store, fetcher, dispatcher, poller.clone(), Arc::new(cfg));
+    let app = build_router(svc);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/events")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(content_type.starts_with("text/event-stream"));
+
+    poller.notify_polled(2);
+
+    let mut body = resp.into_body();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .expect("timed out waiting for SSE frame")
+        .expect("stream ended early")
+        .expect("frame error");
+    let chunk = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(chunk.contains("event: polled"), "got: {chunk}");
+    assert!(chunk.contains(r#"data: {"polled":2}"#), "got: {chunk}");
+}
