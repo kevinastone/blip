@@ -132,7 +132,7 @@ impl Default for HttpClientConfig {
 #[serde(default)]
 pub struct RetentionConfig {
     pub enabled: bool,
-    pub prune_read_after_days: i64,
+    pub max_entries_per_watchlist: usize,
     pub sweep_interval_secs: u64,
 }
 
@@ -140,7 +140,7 @@ impl Default for RetentionConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            prune_read_after_days: 30,
+            max_entries_per_watchlist: 1000,
             sweep_interval_secs: 3600,
         }
     }
@@ -432,8 +432,8 @@ impl AppConfig {
         if let Some(v) = non_empty_env("USER_AGENT") {
             self.http.user_agent = v;
         }
-        if let Some(v) = parse_opt_env::<i64>("RETENTION_DAYS")? {
-            self.retention.prune_read_after_days = v;
+        if let Some(v) = parse_opt_env::<usize>("RETENTION_MAX_ENTRIES")? {
+            self.retention.max_entries_per_watchlist = v;
         }
         if let Some(v) = parse_opt_env::<bool>("RETENTION_ENABLED")? {
             self.retention.enabled = v;
@@ -468,7 +468,7 @@ impl AppConfig {
         self.polling.jitter_ratio = self.polling.jitter_ratio.clamp(0.0, 0.5);
         self.polling.max_backoff_secs = self.polling.max_backoff_secs.max(60);
         self.http.timeout_secs = self.http.timeout_secs.max(2);
-        self.retention.prune_read_after_days = self.retention.prune_read_after_days.max(1);
+        self.retention.max_entries_per_watchlist = self.retention.max_entries_per_watchlist.max(1);
         self.retention.sweep_interval_secs = self.retention.sweep_interval_secs.max(60);
 
         for (idx, wl) in self.watchlists.iter().enumerate() {

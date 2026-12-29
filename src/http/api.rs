@@ -60,7 +60,7 @@ struct StatusResponse {
     default_sort: &'static str,
     polling_enabled: bool,
     default_poll_interval_secs: i32,
-    retention_days: Option<i64>,
+    retention_max_entries_per_watchlist: Option<usize>,
     watchlist_count: usize,
     counts: EntryCounts,
 }
@@ -110,10 +110,10 @@ async fn status(State(svc): State<AppService>) -> AppResult<Json<StatusResponse>
         default_sort: cfg.ui.default_sort.as_str(),
         polling_enabled: cfg.polling.enabled,
         default_poll_interval_secs: cfg.polling.default_interval_secs,
-        retention_days: cfg
+        retention_max_entries_per_watchlist: cfg
             .retention
             .enabled
-            .then_some(cfg.retention.prune_read_after_days),
+            .then_some(cfg.retention.max_entries_per_watchlist),
         watchlist_count: watchlists.len(),
         counts,
     }))

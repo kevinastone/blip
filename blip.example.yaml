@@ -33,7 +33,8 @@ http:
 
 retention:
   enabled: true
-  prune_read_after_days: 30
+  # Maximum entries retained per watchlist (unread and starred entries are always preserved)
+  max_entries_per_watchlist: 1000
   sweep_interval_secs: 3600
 
 reconcile:

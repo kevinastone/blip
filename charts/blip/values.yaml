@@ -29,7 +29,8 @@ config:
 
   retention:
     enabled: true
-    pruneReadAfterDays: 30
+    # Maximum entries retained per watchlist (unread and starred entries are always preserved)
+    maxEntriesPerWatchlist: 1000
     sweepIntervalSecs: 3600
 
   reconcile:

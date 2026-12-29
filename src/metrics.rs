@@ -282,7 +282,7 @@ impl MetricsRegistry {
 
         let _ = writeln!(
             out,
-            "# HELP blip_retention_pruned_entries_total Total aged read entries removed by retention sweeps."
+            "# HELP blip_retention_pruned_entries_total Total excess read entries removed by window retention sweeps."
         );
         let _ = writeln!(out, "# TYPE blip_retention_pruned_entries_total counter");
         let _ = writeln!(
