@@ -1,11 +1,9 @@
 import type { EntriesQuery, EntrySortOrder, EntryStatusFilter } from './types'
 
-function parseStatus(raw: string | null, starred: boolean): EntryStatusFilter {
-  if (starred && raw === null) return 'all'
-  const lower = raw?.trim().toLowerCase()
-  if (lower === 'read') return 'read'
-  if (lower === 'all') return 'all'
-  return 'unread'
+export interface EntriesRouteScope {
+  watchlistId?: number
+  tag?: string
+  view?: 'all' | 'starred'
 }
 
 function parseSort(raw: string | null): EntrySortOrder | null {
@@ -31,14 +29,18 @@ function parseSort(raw: string | null): EntrySortOrder | null {
 
 export function parseEntriesQuery(
   params: Pick<URLSearchParams, 'get'>,
+  scope: EntriesRouteScope = {},
 ): EntriesQuery {
-  const starredRaw = params.get('starred')
-  const starred = starredRaw === 'true' || starredRaw === '1'
-  const status = parseStatus(params.get('status'), starred)
-  const wlRaw = params.get('watchlist_id')?.trim()
-  const wlNum = wlRaw ? Number(wlRaw) : Number.NaN
-  const watchlist_id = Number.isInteger(wlNum) && wlNum > 0 ? wlNum : null
-  const tag = params.get('tag')?.trim() ?? ''
+  const starred = scope.view === 'starred'
+  const status: EntryStatusFilter =
+    starred || scope.view === 'all' ? 'all' : 'unread'
+  const watchlist_id =
+    scope.watchlistId !== undefined &&
+    Number.isInteger(scope.watchlistId) &&
+    scope.watchlistId > 0
+      ? scope.watchlistId
+      : null
+  const tag = scope.tag?.trim() ?? ''
   const q = params.get('q')?.trim() ?? ''
   const sort = parseSort(params.get('sort'))
   const limitRaw = Number(params.get('limit'))
@@ -54,18 +56,29 @@ export function buildEntriesHref(
   query: Partial<EntriesQuery>,
   defaultSort?: EntrySortOrder,
 ): string {
-  const params = new URLSearchParams()
-  params.set('status', query.status ?? 'unread')
-  if (query.starred) params.set('starred', 'true')
+  let path = ''
   if (query.watchlist_id !== null && query.watchlist_id !== undefined) {
-    params.set('watchlist_id', String(query.watchlist_id))
+    path = `/watchlists/${query.watchlist_id}`
+  } else if (query.tag) {
+    path = `/tags/${encodeURIComponent(query.tag)}`
   }
-  if (query.tag) params.set('tag', query.tag)
+
+  if (query.starred) {
+    path += '/starred'
+  } else if (query.status === 'all') {
+    path += '/all'
+  }
+
+  if (!path) path = '/'
+
+  const params = new URLSearchParams()
   if (query.q) params.set('q', query.q)
   if (query.sort && query.sort !== defaultSort) params.set('sort', query.sort)
   if (query.limit && query.limit !== 100)
     params.set('limit', String(query.limit))
   if (query.offset && query.offset > 0)
     params.set('offset', String(query.offset))
-  return `/?${params.toString()}`
+
+  const qs = params.toString()
+  return qs ? `${path}?${qs}` : path
 }

@@ -29,6 +29,14 @@ describe('EntryRow', () => {
     expect(
       screen.getByRole('link', { name: 'NixOS 26.11 Minimal ISO' }),
     ).toHaveAttribute('href', '/entries/101')
+    expect(screen.getByRole('link', { name: 'Linux ISOs' })).toHaveAttribute(
+      'href',
+      '/watchlists/1',
+    )
+    expect(screen.getByRole('link', { name: '#linux' })).toHaveAttribute(
+      'href',
+      '/tags/linux',
+    )
     expect(screen.getByRole('link', { name: /Original/ })).toHaveAttribute(
       'href',
       'https://releases.example.com/nixos-26.11',

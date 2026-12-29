@@ -2,6 +2,7 @@
   import { api } from '../api'
   import EntryMeta from '../components/EntryMeta.svelte'
   import type { DispatchStatus } from '../components/EntryRow.svelte'
+  import { buildEntriesHref } from '../entries-query'
   import { copyToClipboard, formatLocalDateTime, matchingTargets, openLabel } from '../format'
   import type { Entry, EntryCounts, TargetSummary } from '../types'
 
@@ -120,7 +121,7 @@
   >
     <div class="flex flex-wrap items-center gap-2">
       <a href="/" class="btn btn-sm">← Back to Unread</a>
-      <a href="/?status=all&watchlist_id={entry.watchlist.id}" class="btn btn-sm">
+      <a href={buildEntriesHref({ status: 'all', watchlist_id: entry.watchlist.id })} class="btn btn-sm">
         {entry.watchlist.title}
       </a>
     </div>

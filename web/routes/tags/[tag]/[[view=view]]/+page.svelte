@@ -5,7 +5,12 @@
   import { goto } from '$app/navigation'
   import { page } from '$app/state'
 
-  let query = $derived(parseEntriesQuery(page.url.searchParams))
+  let query = $derived(
+    parseEntriesQuery(page.url.searchParams, {
+      tag: page.params.tag,
+      view: page.params.view,
+    }),
+  )
 </script>
 
 <EntriesView

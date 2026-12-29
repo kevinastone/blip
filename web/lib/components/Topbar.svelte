@@ -48,7 +48,7 @@
       </a>
 
       <a
-        href="/?status=unread"
+        href="/"
         class="{navLinkBase} {activeNav === 'unread'
           ? 'bg-active text-ink'
           : 'text-muted hover:bg-hover hover:text-ink'}"
@@ -60,7 +60,7 @@
       </a>
 
       <a
-        href="/?status=all&starred=true"
+        href="/starred"
         class="{navLinkBase} {activeNav === 'starred'
           ? 'bg-active text-ink'
           : 'text-muted hover:bg-hover hover:text-ink'}"
@@ -72,7 +72,7 @@
       </a>
 
       <a
-        href="/?status=all"
+        href="/all"
         class="{navLinkBase} {activeNav === 'all'
           ? 'bg-active text-ink'
           : 'text-muted hover:bg-hover hover:text-ink'}"

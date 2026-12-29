@@ -55,12 +55,50 @@ describe('EntriesView', () => {
 
     expect(screen.getByRole('link', { name: 'Unread' })).toHaveAttribute(
       'href',
-      '/?status=unread&watchlist_id=2',
+      '/watchlists/2',
+    )
+    expect(screen.getByRole('link', { name: 'Starred' })).toHaveAttribute(
+      'href',
+      '/watchlists/2/starred',
     )
     expect(screen.getByRole('link', { name: 'All' })).toHaveAttribute(
       'href',
-      '/?status=all&watchlist_id=2',
+      '/watchlists/2/all',
     )
+    expect(
+      screen.queryByLabelText('Filter by watchlist'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('navigates to /tags/:tag when selecting a tag and back to / when clearing it', async () => {
+    vi.spyOn(api, 'listEntries').mockResolvedValue({
+      entries: [],
+      total_matching: 0,
+      counts: { unread: 0, starred: 0, total: 0 },
+      limit: 100,
+      offset: 0,
+    })
+
+    const onNavigate = vi.fn()
+    render(EntriesView, {
+      props: {
+        query: baseQuery({ status: 'unread' }),
+        defaultSort: 'newest',
+        watchlists: [makeWatchlist({ id: 5, title: 'NixOS', tag: 'movies' })],
+        targets: [],
+        refreshToken: 0,
+        onCountsChange: vi.fn(),
+        onWatchlistsRefresh: vi.fn(),
+        onNavigate,
+      },
+    })
+
+    const select = screen.getByLabelText('Filter by tag')
+    await fireEvent.change(select, { target: { value: 'movies' } })
+    expect(onNavigate).toHaveBeenCalledWith('/tags/movies')
+
+    await fireEvent.change(select, { target: { value: '' } })
+    expect(onNavigate).toHaveBeenCalledWith('/')
   })
 
   it('sends active filter scope when clicking Mark visible read', async () => {

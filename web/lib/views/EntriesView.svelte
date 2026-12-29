@@ -36,13 +36,25 @@
     onNavigate,
   }: Props = $props()
 
-  let pageTitle = $derived(
-    query.starred
-      ? 'Starred Releases'
-      : query.status === 'unread'
-        ? `Unread (${unreadCount})`
-        : 'All Releases',
+  let activeWatchlist = $derived(
+    query.watchlist_id !== null
+      ? (watchlists.find((w) => w.id === query.watchlist_id) ?? null)
+      : null,
   )
+
+  let pageTitle = $derived.by(() => {
+    const scope = activeWatchlist
+      ? activeWatchlist.title
+      : query.tag
+        ? `#${query.tag}`
+        : null
+    if (scope) {
+      if (query.starred) return `${scope} · Starred`
+      return query.status === 'unread' ? scope : `${scope} · All`
+    }
+    if (query.starred) return 'Starred Releases'
+    return query.status === 'unread' ? `Unread (${unreadCount})` : 'All Releases'
+  })
 
   let entries = $state<Entry[]>([])
   let totalMatching = $state(0)
@@ -70,11 +82,7 @@
   )
 
   let hasActiveFilters = $derived(
-    query.watchlist_id !== null ||
-      query.tag !== '' ||
-      query.q !== '' ||
-      query.starred ||
-      effectiveSort !== defaultSort,
+    query.q !== '' || effectiveSort !== defaultSort,
   )
 
   let maxVisibleId = $derived(
@@ -86,13 +94,30 @@
 
   let unreadUrl = $derived(
     buildEntriesHref(
-      { ...query, status: 'unread', offset: 0 },
+      { ...query, status: 'unread', starred: false, offset: 0 },
+      defaultSort,
+    ),
+  )
+  let starredUrl = $derived(
+    buildEntriesHref(
+      { ...query, status: 'all', starred: true, offset: 0 },
       defaultSort,
     ),
   )
   let allUrl = $derived(
     buildEntriesHref(
-      { ...query, status: 'all', offset: 0 },
+      { ...query, status: 'all', starred: false, offset: 0 },
+      defaultSort,
+    ),
+  )
+  let clearUrl = $derived(
+    buildEntriesHref(
+      {
+        status: query.status,
+        starred: query.starred,
+        watchlist_id: query.watchlist_id,
+        tag: query.tag,
+      },
       defaultSort,
     ),
   )
@@ -283,26 +308,65 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
+{#if query.watchlist_id !== null || query.tag}
+  <div
+    class="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-[13px]"
+  >
+    <div class="flex flex-wrap items-center gap-2">
+      {#if query.watchlist_id !== null}
+        <a href="/watchlists" class="text-muted hover:text-ink hover:underline">Watchlists</a>
+        <span class="text-dim">/</span>
+        <span class="font-semibold text-ink">
+          {activeWatchlist?.title ?? `Watchlist #${query.watchlist_id}`}
+        </span>
+        {#if activeWatchlist?.tag}
+          <a
+            href={buildEntriesHref({ status: query.status, starred: query.starred, tag: activeWatchlist.tag })}
+            class="badge bg-accent/12 text-accent hover:bg-accent/20"
+          >
+            #{activeWatchlist.tag}
+          </a>
+        {/if}
+      {:else if query.tag}
+        <a href="/" class="text-muted hover:text-ink hover:underline">All watchlists</a>
+        <span class="text-dim">/</span>
+        <span class="badge bg-accent/12 text-accent">#{query.tag}</span>
+      {/if}
+    </div>
+    <a href="/" class="text-[12px] text-muted hover:text-ink hover:underline">
+      View all feeds
+    </a>
+  </div>
+{/if}
+
 <div
   class="my-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2.5"
 >
   <nav
     class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
-    aria-label="Read status filter"
+    aria-label="Entry view filter"
   >
     <a
       href={unreadUrl}
-      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {query.status ===
-      'unread'
+      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {!query.starred &&
+      query.status === 'unread'
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
     >
       Unread
     </a>
     <a
+      href={starredUrl}
+      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {query.starred
+        ? 'bg-accent font-semibold text-accent-fg'
+        : 'text-muted hover:bg-hover hover:text-ink'}"
+    >
+      Starred
+    </a>
+    <a
       href={allUrl}
-      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {query.status !==
-      'unread'
+      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {!query.starred &&
+      query.status !== 'unread'
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
     >
@@ -319,22 +383,7 @@
       aria-label="Search releases"
     />
 
-    <select
-      class="input-ctrl"
-      aria-label="Filter by watchlist"
-      value={query.watchlist_id !== null ? String(query.watchlist_id) : ''}
-      onchange={(ev) => {
-        const val = ev.currentTarget.value
-        updateQuery({ watchlist_id: val ? Number(val) : null })
-      }}
-    >
-      <option value="">All watchlists</option>
-      {#each watchlists as wl (wl.id)}
-        <option value={String(wl.id)}>{wl.title} ({wl.counts.unread})</option>
-      {/each}
-    </select>
-
-    {#if tags.length > 0}
+    {#if query.watchlist_id === null && tags.length > 0}
       <select
         class="input-ctrl"
         aria-label="Filter by tag"
@@ -362,7 +411,7 @@
 
     <button type="submit" class="btn">Filter</button>
     {#if hasActiveFilters}
-      <a href="/?status={query.status}" class="btn">Clear</a>
+      <a href={clearUrl} class="btn">Clear</a>
     {/if}
   </form>
 

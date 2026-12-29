@@ -30,6 +30,14 @@ describe('WatchlistsView', () => {
     })
 
     expect(screen.getByText('CONFIG')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Managed Feed' })).toHaveAttribute(
+      'href',
+      '/watchlists/1',
+    )
+    expect(screen.getByRole('link', { name: 'Ad-hoc Feed' })).toHaveAttribute(
+      'href',
+      '/watchlists/2',
+    )
     const editButtons = screen.getAllByRole('button', { name: 'Edit' })
     const deleteButtons = screen.getAllByRole('button', { name: 'Delete' })
     expect(editButtons[0]).toBeDisabled()

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api'
+  import { buildEntriesHref } from '../entries-query'
   import {
     copyToClipboard,
     formatDefaultInterval,
@@ -411,7 +412,7 @@
               <td class="px-2.5 py-2.25 align-middle">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <a
-                    href="/?status=unread&watchlist_id={wl.id}"
+                    href={buildEntriesHref({ status: 'unread', watchlist_id: wl.id })}
                     class="font-semibold text-ink hover:text-accent hover:underline"
                   >
                     {wl.title}
@@ -456,7 +457,10 @@
               </td>
 
               <td class="px-2.5 py-2.25 align-middle font-mono text-[11.5px]">
-                <a href="/?status=unread&watchlist_id={wl.id}" class="hover:text-accent hover:underline">
+                <a
+                  href={buildEntriesHref({ status: 'unread', watchlist_id: wl.id })}
+                  class="hover:text-accent hover:underline"
+                >
                   {wl.counts.unread}
                 </a>
                 <span class="text-dim">/ {wl.counts.total}</span>

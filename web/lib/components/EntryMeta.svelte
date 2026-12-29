@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { buildEntriesHref } from '../entries-query'
   import {
     formatLocalDateTime,
     formatRelativeTime,
@@ -27,7 +28,7 @@
   </span>
 
   <a
-    href="/?status={statusContext}&watchlist_id={entry.watchlist.id}"
+    href={buildEntriesHref({ status: statusContext, watchlist_id: entry.watchlist.id })}
     class="badge border-border bg-bg font-sans font-medium text-muted transition-colors hover:border-accent hover:text-ink"
   >
     {entry.watchlist.title}
@@ -35,7 +36,7 @@
 
   {#if entry.watchlist.tag}
     <a
-      href="/?status={statusContext}&tag={encodeURIComponent(entry.watchlist.tag)}"
+      href={buildEntriesHref({ status: statusContext, tag: entry.watchlist.tag })}
       class="badge bg-accent/12 text-accent hover:bg-accent/20"
     >
       #{entry.watchlist.tag}

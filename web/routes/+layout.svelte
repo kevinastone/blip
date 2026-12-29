@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
   import Topbar from '#lib/components/Topbar.svelte'
-  import { parseEntriesQuery } from '#lib/entries-query.ts'
   import { shell } from '#lib/shell.svelte.ts'
   import { page } from '$app/state'
   import '../styles/app.css'
@@ -23,9 +22,9 @@
     const path = page.url.pathname
     if (path.startsWith('/watchlists')) return 'watchlists'
     if (path.startsWith('/entries/')) return 'all'
-    const query = parseEntriesQuery(page.url.searchParams)
-    if (query.starred) return 'starred'
-    return query.status === 'unread' ? 'unread' : 'all'
+    if (path === '/starred' || path.endsWith('/starred')) return 'starred'
+    if (path === '/all' || path.endsWith('/all')) return 'all'
+    return 'unread'
   })
 
   function handleGlobalKeydown(ev: KeyboardEvent) {
