@@ -1,7 +1,6 @@
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Path, Query, State};
-use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
@@ -17,30 +16,28 @@ use crate::error::{AppError, AppResult};
 use crate::service::AppService;
 
 pub fn router() -> Router<AppService> {
+    Router::new().nest("/api/v1", v1_router())
+}
+
+fn v1_router() -> Router<AppService> {
     Router::new()
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
-        .route("/metrics", get(prometheus_metrics))
-        .route("/api/v1/status", get(status))
-        .route("/api/v1/tags", get(list_tags))
-        .route("/api/v1/targets", get(list_targets))
+        .route("/status", get(status))
+        .route("/tags", get(list_tags))
+        .route("/targets", get(list_targets))
+        .route("/watchlists", get(list_watchlists).post(create_watchlist))
+        .route("/watchlists/preview", post(preview_watchlist))
+        .route("/watchlists/refresh", post(refresh_all_watchlists))
         .route(
-            "/api/v1/watchlists",
-            get(list_watchlists).post(create_watchlist),
-        )
-        .route("/api/v1/watchlists/preview", post(preview_watchlist))
-        .route("/api/v1/watchlists/refresh", post(refresh_all_watchlists))
-        .route(
-            "/api/v1/watchlists/{id}",
+            "/watchlists/{id}",
             get(get_watchlist)
                 .patch(update_watchlist)
                 .delete(delete_watchlist),
         )
-        .route("/api/v1/watchlists/{id}/refresh", post(refresh_watchlist))
-        .route("/api/v1/entries", get(list_entries))
-        .route("/api/v1/entries/mark-read", post(bulk_mark_read))
-        .route("/api/v1/entries/{id}", get(get_entry).patch(update_entry))
-        .route("/api/v1/entries/{id}/dispatch", post(dispatch_entry))
+        .route("/watchlists/{id}/refresh", post(refresh_watchlist))
+        .route("/entries", get(list_entries))
+        .route("/entries/mark-read", post(bulk_mark_read))
+        .route("/entries/{id}", get(get_entry).patch(update_entry))
+        .route("/entries/{id}/dispatch", post(dispatch_entry))
 }
 
 /// JSON request extractor that maps Serde/domain newtype validation failures into
@@ -81,17 +78,6 @@ async fn respond_with_counts<T: Serialize>(
 }
 
 #[derive(Serialize)]
-struct HealthResponse {
-    status: &'static str,
-}
-
-#[derive(Serialize)]
-struct ReadyResponse {
-    status: &'static str,
-    database_backend: &'static str,
-}
-
-#[derive(Serialize)]
 struct PollingStatus {
     enabled: bool,
     default_interval_secs: PollInterval,
@@ -113,39 +99,6 @@ struct StatusResponse {
     retention: RetentionStatus,
     watchlist_count: usize,
     counts: EntryCounts,
-}
-
-async fn healthz() -> Json<HealthResponse> {
-    Json(HealthResponse { status: "ok" })
-}
-
-async fn readyz(State(svc): State<AppService>) -> AppResult<Json<ReadyResponse>> {
-    svc.ping_db().await?;
-    Ok(Json(ReadyResponse {
-        status: "ready",
-        database_backend: svc.backend_name(),
-    }))
-}
-
-async fn prometheus_metrics(State(svc): State<AppService>) -> AppResult<Response> {
-    if !svc.config().metrics.enabled {
-        return Ok((StatusCode::NOT_FOUND, "metrics endpoint disabled").into_response());
-    }
-
-    let watchlists = svc.list_watchlists().await?;
-    let counts = svc.entry_counts().await?;
-    let body = svc
-        .metrics()
-        .render_prometheus(svc.backend_name(), &watchlists, &counts);
-
-    Ok((
-        [(
-            header::CONTENT_TYPE,
-            "text/plain; version=0.0.4; charset=utf-8",
-        )],
-        body,
-    )
-        .into_response())
 }
 
 async fn status(State(svc): State<AppService>) -> AppResult<Json<StatusResponse>> {
