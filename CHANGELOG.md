@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/kevinastone/blip/compare/v0.2.0...v0.2.1) (2026-12-29)
+
+
+### Features
+
+* **api:** add SSE /api/v1/events poll notifications and live UI refresh ([5b1521c](https://github.com/kevinastone/blip/commit/5b1521ccd175519ed0ffa2adfc166049d670b6dc))
+* **api:** add SSE /api/v1/events poll notifications and live UI refresh ([656c69a](https://github.com/kevinastone/blip/commit/656c69a3bfeeb4a983aede2b746eadb8ab049e36))
+
 ## [0.2.0](https://github.com/kevinastone/blip/compare/v0.1.5...v0.2.0) (2026-12-29)
 
 

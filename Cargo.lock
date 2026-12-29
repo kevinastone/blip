@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "blip"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "blip-parser"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ammonia",
  "chrono",
