@@ -32,15 +32,6 @@ impl PayloadKind {
             _ => Self::Link,
         }
     }
-
-    pub fn badge_label(self) -> &'static str {
-        match self {
-            Self::Magnet => "MAGNET",
-            Self::Nzb => "NZB",
-            Self::Torrent => "TORRENT",
-            Self::Link => "LINK",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,36 +60,6 @@ pub struct Watchlist {
     pub total_count: i64,
 }
 
-impl Watchlist {
-    /// Masks sensitive query parameters (e.g. apikey, passkey, token, r) for UI display.
-    pub fn masked_feed_url(&self) -> String {
-        self.feed_url.masked()
-    }
-
-    pub fn last_polled_relative(&self) -> String {
-        match self.last_polled_at {
-            Some(ts) => format_relative_time(ts),
-            None => "never".to_string(),
-        }
-    }
-
-    pub fn interval_human(&self) -> String {
-        let secs = self.effective_poll_interval_secs.as_secs();
-        let suffix = if self.poll_interval_secs.is_none() {
-            " (default)"
-        } else {
-            ""
-        };
-        if secs % 3600 == 0 {
-            format!("{}h{suffix}", secs / 3600)
-        } else if secs % 60 == 0 {
-            format!("{}m{suffix}", secs / 60)
-        } else {
-            format!("{secs}s{suffix}")
-        }
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateWatchlistInput {
     pub feed_url: String,
@@ -122,6 +83,17 @@ pub struct UpdateWatchlistInput {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub poll_interval_secs: Option<Option<i32>>,
     pub enabled: Option<bool>,
+}
+
+impl UpdateWatchlistInput {
+    /// Returns `true` when any declarative configuration field (rather than runtime `enabled`) is set.
+    pub fn modifies_config_fields(&self) -> bool {
+        self.title.is_some()
+            || self.feed_url.is_some()
+            || self.site_url.is_some()
+            || self.tag.is_some()
+            || self.poll_interval_secs.is_some()
+    }
 }
 
 fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -156,12 +128,8 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn formatted_size(&self) -> Option<String> {
-        self.size_bytes.filter(|&b| b > 0).map(format_bytes)
-    }
-
-    pub fn age_relative(&self) -> String {
-        format_relative_time(self.published_at.unwrap_or(self.discovered_at))
+    pub fn effective_time(&self) -> DateTime<Utc> {
+        self.published_at.unwrap_or(self.discovered_at)
     }
 
     pub fn primary_action_url(&self) -> Option<&str> {
@@ -186,12 +154,6 @@ pub struct NewEntry {
     pub infohash: Option<String>,
     pub summary: Option<SanitizedHtml>,
     pub published_at: Option<DateTime<Utc>>,
-}
-
-impl NewEntry {
-    pub fn formatted_size(&self) -> Option<String> {
-        self.size_bytes.filter(|&b| b > 0).map(format_bytes)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -341,44 +303,6 @@ pub struct ReconcileReport {
     pub created: usize,
     pub updated: usize,
     pub pruned: usize,
-}
-
-pub fn format_bytes(bytes: i64) -> String {
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    const GIB: f64 = MIB * 1024.0;
-    const TIB: f64 = GIB * 1024.0;
-
-    let b = bytes as f64;
-    if b >= TIB {
-        format!("{:.2} TiB", b / TIB)
-    } else if b >= GIB {
-        format!("{:.2} GiB", b / GIB)
-    } else if b >= MIB {
-        format!("{:.1} MiB", b / MIB)
-    } else if b >= KIB {
-        format!("{:.0} KiB", b / KIB)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
-pub fn format_relative_time(ts: DateTime<Utc>) -> String {
-    let now = Utc::now();
-    let delta = now.signed_duration_since(ts);
-    let secs = delta.num_seconds();
-    if secs < 0 {
-        return "just now".to_string();
-    }
-    if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86_400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86_400)
-    }
 }
 
 pub fn mask_sensitive_url(raw: &str) -> String {

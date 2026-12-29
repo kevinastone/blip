@@ -85,18 +85,18 @@
               {% if !wl.enabled %}
               <span class="badge badge-link">PAUSED</span>
               {% endif %}
-              {% if !wl.tag.is_empty() %}
-              <span class="badge badge-tag">#{{ wl.tag }}</span>
+              {% if let Some(tag) = &wl.tag %}
+              <span class="badge badge-tag">#{{ tag }}</span>
               {% endif %}
             </div>
           </td>
-          <td class="url-cell" title="{{ wl.masked_url }}">{{ wl.masked_url }}</td>
-          <td class="meta-mono">{{ wl.interval_label }}</td>
+          <td class="url-cell" title="{{ wl.feed_url }}">{{ wl.feed_url }}</td>
+          <td class="meta-mono">{{ self::watchlist_interval_label(wl) }}</td>
           <td>
-            <div>{{ wl.last_polled_label }}</div>
-            {% if !wl.last_error.is_empty() %}
-            <div class="status-err" title="{{ wl.last_error }}">⚠ {{ wl.last_error }}</div>
-            {% else if wl.has_polled %}
+            <div>{{ self::watchlist_last_polled_label(wl) }}</div>
+            {% if let Some(last_error) = &wl.last_error %}
+            <div class="status-err" title="{{ last_error }}">⚠ {{ last_error }}</div>
+            {% else if wl.last_polled_at.is_some() %}
             <div class="status-ok" style="font-size:11.5px;">Healthy</div>
             {% endif %}
           </td>
@@ -153,11 +153,11 @@
                 </div>
                 <div class="form-field">
                   <label for="edit-tag-{{ wl.id }}">Tag (optional)</label>
-                  <input type="text" id="edit-tag-{{ wl.id }}" name="tag" value="{{ wl.tag }}" placeholder="tv, movies, isos…">
+                  <input type="text" id="edit-tag-{{ wl.id }}" name="tag" value="{{ wl.tag.as_deref().unwrap_or_default() }}" placeholder="tv, movies, isos…">
                 </div>
                 <div class="form-field">
                   <label for="edit-interval-{{ wl.id }}">Poll Override (secs)</label>
-                  <input type="number" id="edit-interval-{{ wl.id }}" name="poll_interval_secs" min="30" value="{{ wl.poll_interval_value }}" placeholder="Inherit ({{ default_poll_interval_secs }}s)">
+                  <input type="number" id="edit-interval-{{ wl.id }}" name="poll_interval_secs" min="30" value="{% if let Some(p) = wl.poll_interval_secs %}{{ p.as_secs() }}{% endif %}" placeholder="Inherit ({{ default_poll_interval_secs }}s)">
                 </div>
                 <div class="form-field">
                   <label for="edit-url-{{ wl.id }}">Replace Feed URL (optional)</label>

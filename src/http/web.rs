@@ -4,9 +4,11 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::config::ReconcileMode;
+use crate::dispatch::TargetSummary;
 use crate::domain::{
     CreateWatchlistInput, Entry, EntryCounts, EntryFilter, EntrySortOrder, EntryStatusFilter,
     PayloadKind, Watchlist,
@@ -91,9 +93,10 @@ struct EntriesTemplate {
     selected_tag: String,
     selected_sort: &'static str,
     has_active_filters: bool,
-    watchlists: Vec<WatchlistView>,
+    watchlists: Vec<Watchlist>,
     tags: Vec<String>,
-    entries: Vec<EntryView>,
+    entries: Vec<Entry>,
+    targets: Vec<TargetSummary>,
     max_visible_id: i64,
     has_unread_in_view: bool,
     total_matching: u64,
@@ -105,123 +108,20 @@ struct EntriesTemplate {
     all_url: String,
 }
 
+impl EntriesTemplate {
+    fn targets_for<'a>(&'a self, entry: &'a Entry) -> impl Iterator<Item = &'a TargetSummary> {
+        self.targets.iter().filter(move |t| t.matches_entry(entry))
+    }
+}
+
 #[derive(Template)]
 #[template(path = "entry.html")]
 struct EntryDetailTemplate {
     page_title: String,
     active_nav: &'static str,
     counts: EntryCounts,
-    entry: EntryView,
-}
-
-struct TargetActionView {
-    id: String,
-    name: String,
-}
-
-struct EntryView {
-    id: i64,
-    watchlist_id: i64,
-    watchlist_title: String,
-    watchlist_tag: String,
-    title: String,
-    has_details_url: bool,
-    details_url: String,
-    has_download_url: bool,
-    download_url: String,
-    open_label: &'static str,
-    payload_badge: &'static str,
-    payload_badge_class: &'static str,
-    size_label: String,
-    swarm_label: String,
-    category: String,
-    infohash: String,
-    summary: String,
-    published_rfc3339: String,
-    published_human_utc: String,
-    discovered_rfc3339: String,
-    discovered_human_utc: String,
-    age_rfc3339: String,
-    age_label: String,
-    is_read: bool,
-    is_starred: bool,
-    targets: Vec<TargetActionView>,
-}
-
-impl EntryView {
-    fn from_entry(e: Entry, svc: &AppService) -> Self {
-        let targets = svc
-            .matching_targets_for_entry(&e)
-            .into_iter()
-            .map(|t| TargetActionView {
-                id: t.id,
-                name: t.name,
-            })
-            .collect();
-        let size_label = e.formatted_size().unwrap_or_default();
-        let age_label = e.age_relative();
-        let swarm_label = match (e.seeders, e.peers) {
-            (Some(s), Some(p)) => format!("S:{s} / P:{p}"),
-            (Some(s), None) => format!("S:{s}"),
-            (None, Some(p)) => format!("P:{p}"),
-            (None, None) => String::new(),
-        };
-        let (payload_badge, payload_badge_class, open_label) = match e.payload_kind {
-            PayloadKind::Magnet => ("MAGNET", "badge-magnet", "Magnet"),
-            PayloadKind::Nzb => ("NZB", "badge-nzb", "NZB"),
-            PayloadKind::Torrent => ("TORRENT", "badge-torrent", "Torrent"),
-            PayloadKind::Link => ("LINK", "badge-link", "Open"),
-        };
-
-        let download_url = e
-            .download_url
-            .map(crate::domain::PayloadUrl::into_inner)
-            .unwrap_or_default();
-        let details_url = e
-            .entry_url
-            .map(crate::domain::HttpUrl::into_inner)
-            .unwrap_or_default();
-        let published_rfc3339 = e.published_at.map(|dt| dt.to_rfc3339()).unwrap_or_default();
-        let published_human_utc = e
-            .published_at
-            .map(|dt| dt.format("%b %-d, %Y, %H:%M UTC").to_string())
-            .unwrap_or_default();
-        let discovered_rfc3339 = e.discovered_at.to_rfc3339();
-        let discovered_human_utc = e.discovered_at.format("%b %-d, %Y, %H:%M UTC").to_string();
-        let age_rfc3339 = e.published_at.unwrap_or(e.discovered_at).to_rfc3339();
-
-        Self {
-            id: e.id,
-            watchlist_id: e.watchlist_id,
-            watchlist_title: e.watchlist_title,
-            watchlist_tag: e.watchlist_tag.unwrap_or_default(),
-            title: e.title,
-            has_details_url: !details_url.is_empty(),
-            details_url,
-            has_download_url: !download_url.is_empty(),
-            download_url,
-            open_label,
-            payload_badge,
-            payload_badge_class,
-            size_label,
-            swarm_label,
-            category: e.category.unwrap_or_default(),
-            infohash: e.infohash.unwrap_or_default(),
-            summary: e
-                .summary
-                .map(crate::domain::SanitizedHtml::into_inner)
-                .unwrap_or_default(),
-            published_rfc3339,
-            published_human_utc,
-            discovered_rfc3339,
-            discovered_human_utc,
-            age_rfc3339,
-            age_label,
-            is_read: e.is_read,
-            is_starred: e.is_starred,
-            targets,
-        }
-    }
+    entry: Entry,
+    targets: Vec<TargetSummary>,
 }
 
 async fn entry_detail_page(
@@ -230,6 +130,7 @@ async fn entry_detail_page(
 ) -> AppResult<impl IntoResponse> {
     let entry = svc.get_entry(id).await?;
     let counts = svc.entry_counts().await?;
+    let targets = svc.matching_targets_for_entry(&entry);
     let page_title = entry.title.clone();
     let active_nav = if entry.is_starred {
         "starred"
@@ -243,53 +144,9 @@ async fn entry_detail_page(
         page_title,
         active_nav,
         counts,
-        entry: EntryView::from_entry(entry, &svc),
+        entry,
+        targets,
     }))
-}
-
-struct WatchlistView {
-    id: i64,
-    title: String,
-    masked_url: String,
-    tag: String,
-    interval_label: String,
-    poll_interval_value: String,
-    enabled: bool,
-    managed_by_config: bool,
-    has_polled: bool,
-    last_polled_label: String,
-    last_error: String,
-    unread_count: i64,
-    total_count: i64,
-}
-
-impl From<Watchlist> for WatchlistView {
-    fn from(w: Watchlist) -> Self {
-        let masked_url = w.masked_feed_url();
-        let interval_label = w.interval_human();
-        let poll_interval_value = w
-            .poll_interval_secs
-            .map(|p| p.as_secs().to_string())
-            .unwrap_or_default();
-        let last_polled_label = w.last_polled_relative();
-        let has_polled = w.last_polled_at.is_some();
-
-        Self {
-            id: w.id,
-            title: w.title,
-            masked_url,
-            tag: w.tag.unwrap_or_default(),
-            interval_label,
-            poll_interval_value,
-            enabled: w.enabled,
-            managed_by_config: w.managed_by_config,
-            has_polled,
-            last_polled_label,
-            last_error: w.last_error.unwrap_or_default(),
-            unread_count: w.unread_count,
-            total_count: w.total_count,
-        }
-    }
 }
 
 async fn entries_page(
@@ -339,21 +196,12 @@ async fn entries_page(
     };
 
     let page = svc.list_entries(&filter).await?;
-    let watchlists: Vec<WatchlistView> = svc
-        .list_watchlists()
-        .await?
-        .into_iter()
-        .map(WatchlistView::from)
-        .collect();
+    let watchlists = svc.list_watchlists().await?;
     let tags = svc.list_tags().await?;
+    let targets = svc.list_targets();
 
     let max_visible_id = page.entries.iter().map(|e| e.id).max().unwrap_or(0);
     let has_unread_in_view = page.entries.iter().any(|e| !e.is_read);
-    let entries: Vec<EntryView> = page
-        .entries
-        .into_iter()
-        .map(|e| EntryView::from_entry(e, &svc))
-        .collect();
 
     let active_nav = if starred_only {
         "starred"
@@ -399,7 +247,8 @@ async fn entries_page(
         has_active_filters,
         watchlists,
         tags,
-        entries,
+        entries: page.entries,
+        targets,
         max_visible_id,
         has_unread_in_view,
         total_matching: page.total_matching,
@@ -464,7 +313,7 @@ struct WatchlistsTemplate {
     page_title: String,
     active_nav: &'static str,
     counts: EntryCounts,
-    watchlists: Vec<WatchlistView>,
+    watchlists: Vec<Watchlist>,
     reconcile_mode: &'static str,
     strict_mode: bool,
     default_poll_interval_secs: i32,
@@ -483,21 +332,15 @@ async fn watchlists_page(
     Query(q): Query<WatchlistsPageQuery>,
 ) -> AppResult<impl IntoResponse> {
     let counts = svc.entry_counts().await?;
-    let watchlists: Vec<WatchlistView> = svc
-        .list_watchlists()
-        .await?
-        .into_iter()
-        .map(WatchlistView::from)
-        .collect();
+    let watchlists = svc.list_watchlists().await?;
 
     let cfg = svc.config();
     let def_secs = cfg.polling.default_interval_secs;
-    let default_interval_human = if def_secs % 3600 == 0 {
-        format!("{}h ({def_secs}s)", def_secs / 3600)
-    } else if def_secs % 60 == 0 {
-        format!("{}m ({def_secs}s)", def_secs / 60)
+    let short = format_interval_secs(def_secs);
+    let default_interval_human = if def_secs % 60 == 0 {
+        format!("{short} ({def_secs}s)")
     } else {
-        format!("{def_secs}s")
+        short
     };
 
     Ok(HtmlTemplate(WatchlistsTemplate {
@@ -558,4 +401,90 @@ async fn create_watchlist_form(
             Ok(Redirect::to(&format!("/watchlists?error={encoded}")))
         }
     }
+}
+
+// --- Private HTML presentation helpers (scoped strictly to web templates) ---
+
+fn open_label(kind: &PayloadKind) -> &'static str {
+    match kind {
+        PayloadKind::Magnet => "Magnet",
+        PayloadKind::Nzb => "NZB",
+        PayloadKind::Torrent => "Torrent",
+        PayloadKind::Link => "Open",
+    }
+}
+
+fn format_size(size_bytes: &Option<i64>) -> Option<String> {
+    let bytes = (*size_bytes).filter(|&b| b > 0)?;
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    const TIB: f64 = GIB * 1024.0;
+
+    let b = bytes as f64;
+    Some(if b >= TIB {
+        format!("{:.2} TiB", b / TIB)
+    } else if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.1} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.0} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    })
+}
+
+fn format_swarm(seeders: &Option<i32>, peers: &Option<i32>) -> Option<String> {
+    match (*seeders, *peers) {
+        (Some(s), Some(p)) => Some(format!("S:{s} / P:{p}")),
+        (Some(s), None) => Some(format!("S:{s}")),
+        (None, Some(p)) => Some(format!("P:{p}")),
+        (None, None) => None,
+    }
+}
+
+fn format_human_utc(ts: &DateTime<Utc>) -> String {
+    ts.format("%b %-d, %Y, %H:%M UTC").to_string()
+}
+
+fn format_relative_time(ts: &DateTime<Utc>) -> String {
+    let secs = Utc::now().signed_duration_since(*ts).num_seconds();
+    if secs < 0 {
+        "just now".to_string()
+    } else if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86_400)
+    }
+}
+
+fn format_interval_secs(secs: i32) -> String {
+    if secs % 3600 == 0 {
+        format!("{}h", secs / 3600)
+    } else if secs % 60 == 0 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+fn watchlist_interval_label(wl: &Watchlist) -> String {
+    let base = format_interval_secs(wl.effective_poll_interval_secs.as_secs());
+    if wl.poll_interval_secs.is_none() {
+        format!("{base} (default)")
+    } else {
+        base
+    }
+}
+
+fn watchlist_last_polled_label(wl: &Watchlist) -> String {
+    wl.last_polled_at
+        .as_ref()
+        .map(format_relative_time)
+        .unwrap_or_else(|| "never".to_string())
 }

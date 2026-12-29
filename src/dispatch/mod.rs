@@ -22,6 +22,30 @@ pub struct TargetSummary {
     pub enabled: bool,
 }
 
+impl TargetSummary {
+    pub fn matches_entry(&self, entry: &Entry) -> bool {
+        if !self.enabled || entry.primary_action_url().is_none() {
+            return false;
+        }
+        if !self.payload_kinds.contains(&entry.payload_kind) {
+            return false;
+        }
+        if !self.watchlist_tags.is_empty() {
+            let Some(tag) = entry.watchlist_tag.as_deref() else {
+                return false;
+            };
+            if !self
+                .watchlist_tags
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(tag))
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 impl From<&DeclarativeTarget> for TargetSummary {
     fn from(t: &DeclarativeTarget) -> Self {
         Self {
