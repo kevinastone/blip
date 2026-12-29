@@ -1,0 +1,19 @@
+---
+source: crates/blip-parser/tests/snapshots.rs
+expression: feed
+input_file: crates/blip-parser/tests/fixtures/newznab.xml
+---
+title: NZB Indexer - UHD
+entries:
+  - guid: "https://nzb.example.org/details/bbb-2160p"
+    title: Big.Buck.Bunny.2160p.UHD.BluRay.x265
+    entry_url: "https://nzb.example.org/details/bbb-2160p#comments"
+    download_url: "https://nzb.example.org/getnzb/bbb-2160p.nzb?i=1&r=redacted"
+    payload_kind: nzb
+    size_bytes: 19327352832
+    seeders: ~
+    peers: ~
+    category: Movies > UHD
+    infohash: ~
+    summary: ~
+    published_at: ~

@@ -15,3 +15,9 @@ regex.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+insta = { version = "1", features = ["glob", "yaml"] }
+proptest = "1"
+rstest = "0.29"
+serde_json.workspace = true

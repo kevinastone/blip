@@ -190,3 +190,134 @@ pub struct ParsedFeed {
     pub title: Option<String>,
     pub entries: Vec<EntryContent>,
 }
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::magnet(PayloadKind::Magnet, "magnet")]
+    #[case::nzb(PayloadKind::Nzb, "nzb")]
+    #[case::torrent(PayloadKind::Torrent, "torrent")]
+    #[case::link(PayloadKind::Link, "link")]
+    fn payload_kind_round_trips_strings_and_json(
+        #[case] kind: PayloadKind,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(kind.as_str(), expected);
+        assert_eq!(PayloadKind::from_db(expected), kind);
+        let json = serde_json::to_string(&kind).unwrap();
+        assert_eq!(json, format!("\"{expected}\""));
+        let back: PayloadKind = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, kind);
+    }
+
+    #[rstest]
+    #[case::unknown("unknown")]
+    #[case::empty("")]
+    fn payload_kind_from_db_defaults_to_link(#[case] raw: &str) {
+        assert_eq!(PayloadKind::from_db(raw), PayloadKind::Link);
+    }
+
+    #[rstest]
+    #[case::https("https://example.org/release/1", Some("https://example.org/release/1"))]
+    #[case::http_query(
+        "http://example.org/path?a=1&b=2",
+        Some("http://example.org/path?a=1&b=2")
+    )]
+    #[case::trimmed("  https://example.org/trimmed  ", Some("https://example.org/trimmed"))]
+    #[case::empty("", None)]
+    #[case::whitespace("   ", None)]
+    #[case::relative_root("/relative/path", None)]
+    #[case::relative_file("relative/path.html", None)]
+    #[case::magnet("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", None)]
+    #[case::javascript("javascript:alert(1)", None)]
+    #[case::javascript_upper("JAVASCRIPT:alert(1)", None)]
+    #[case::data("data:text/html,<script>alert(1)</script>", None)]
+    #[case::file("file:///etc/passwd", None)]
+    #[case::ftp("ftp://mirror.example.org/iso", None)]
+    #[case::garbage("not a url", None)]
+    fn http_url_validation(#[case] input: &str, #[case] expected: Option<&str>) {
+        assert_eq!(HttpUrl::parse(input).as_deref(), expected);
+    }
+
+    #[rstest]
+    #[case::https("https://example.org/file.torrent", true)]
+    #[case::http("http://example.org/file.nzb", true)]
+    #[case::magnet(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu",
+        true
+    )]
+    #[case::magnet_trimmed(
+        "  magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01  ",
+        true
+    )]
+    #[case::empty("", false)]
+    #[case::whitespace("   ", false)]
+    #[case::relative("/dl/file.torrent", false)]
+    #[case::javascript("javascript:alert(1)", false)]
+    #[case::data("data:application/x-bittorrent;base64,AAAA", false)]
+    #[case::file("file:///tmp/a.torrent", false)]
+    #[case::ftp("ftp://example.org/file.torrent", false)]
+    fn payload_url_validation(#[case] input: &str, #[case] expected_valid: bool) {
+        assert_eq!(PayloadUrl::parse(input).is_some(), expected_valid);
+    }
+
+    #[test]
+    fn entry_content_primary_action_url_prefers_download_over_entry() {
+        let mut entry = EntryContent {
+            guid: "g1".to_string(),
+            title: "t1".to_string(),
+            entry_url: HttpUrl::parse("https://example.org/details/1"),
+            download_url: PayloadUrl::parse("https://example.org/dl/1.torrent"),
+            payload_kind: PayloadKind::Torrent,
+            size_bytes: None,
+            seeders: None,
+            peers: None,
+            category: None,
+            infohash: None,
+            summary: None,
+            published_at: None,
+        };
+        assert_eq!(
+            entry.primary_action_url(),
+            Some("https://example.org/dl/1.torrent")
+        );
+
+        entry.download_url = None;
+        assert_eq!(
+            entry.primary_action_url(),
+            Some("https://example.org/details/1")
+        );
+
+        entry.entry_url = None;
+        assert_eq!(entry.primary_action_url(), None);
+    }
+
+    #[test]
+    fn summary_from_stored_from_raw_html_and_json_round_trip() {
+        assert_eq!(Summary::from_raw_html(""), None);
+        assert_eq!(Summary::from_stored(String::new(), Some("plaintext")), None);
+        assert_eq!(
+            Summary::from_stored("Line 1\nLine 2".to_string(), Some("plaintext")),
+            Some(Summary::PlainText("Line 1\nLine 2".to_string()))
+        );
+        // Legacy NULL format falls back to sanitized HTML
+        assert_eq!(
+            Summary::from_stored("<p>ok</p>".to_string(), None),
+            Summary::from_raw_html("<p>ok</p>")
+        );
+
+        let plain = Summary::PlainText("Plain\ntext".to_string());
+        let json = serde_json::to_string(&plain).unwrap();
+        assert_eq!(json, r#"{"plaintext":"Plain\ntext"}"#);
+        assert_eq!(serde_json::from_str::<Summary>(&json).unwrap(), plain);
+
+        let html = Summary::from_raw_html("<p>Hello</p>").unwrap();
+        let json = serde_json::to_string(&html).unwrap();
+        assert_eq!(json, r#"{"html":"<p>Hello</p>"}"#);
+        assert_eq!(serde_json::from_str::<Summary>(&json).unwrap(), html);
+    }
+}

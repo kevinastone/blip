@@ -1,0 +1,31 @@
+---
+source: crates/blip-parser/tests/snapshots.rs
+expression: feed
+input_file: crates/blip-parser/tests/fixtures/torznab.xml
+---
+title: Torznab Search - Linux 2160p
+entries:
+  - guid: torznab-ubuntu-2604
+    title: Ubuntu.26.04.LTS.Desktop.amd64.ISO
+    entry_url: "https://torznab.example.org/details/ubuntu-2604"
+    download_url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu.26.04"
+    payload_kind: magnet
+    size_bytes: 5368709120
+    seeders: 84
+    peers: 91
+    category: ~
+    infohash: 0123456789abcdef0123456789abcdef01234567
+    summary: ~
+    published_at: "2026-12-28T12:00:00Z"
+  - guid: torznab-fedora-43
+    title: Fedora.Workstation.43.x86_64
+    entry_url: "https://torznab.example.org/details/fedora-43"
+    download_url: "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98&dn=Fedora.Workstation.43.x86_64"
+    payload_kind: magnet
+    size_bytes: 2415919104
+    seeders: 25
+    peers: ~
+    category: ~
+    infohash: fedcba9876543210fedcba9876543210fedcba98
+    summary: ~
+    published_at: ~

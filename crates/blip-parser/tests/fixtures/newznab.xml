@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+  <channel>
+    <title>NZB Indexer - UHD</title>
+    <link>https://nzb.example.org</link>
+    <item>
+      <title>Big.Buck.Bunny.2160p.UHD.BluRay.x265</title>
+      <guid isPermaLink="true">https://nzb.example.org/details/bbb-2160p</guid>
+      <link>https://nzb.example.org/getnzb/bbb-2160p.nzb?i=1&amp;r=redacted</link>
+      <comments>https://nzb.example.org/details/bbb-2160p#comments</comments>
+      <category>Movies &gt; UHD</category>
+      <enclosure url="https://nzb.example.org/getnzb/bbb-2160p.nzb?i=1&amp;r=redacted" length="19327352832" type="application/x-nzb" />
+      <newznab:attr name="size" value="19327352832" />
+    </item>
+  </channel>
+</rss>

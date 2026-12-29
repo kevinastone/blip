@@ -130,3 +130,109 @@ pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
     }
     &s[..end]
 }
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::script(r#"<script>alert('xss')</script><p>Safe</p>"#)]
+    #[case::iframe(r#"<iframe src="https://evil.example"></iframe><p>Safe</p>"#)]
+    #[case::img_tracker(
+        r#"<img src="https://tracker.example/pixel.gif" onerror="alert(1)" /><p>Safe</p>"#
+    )]
+    #[case::svg_onload(r#"<svg onload="alert(1)"><circle r="10"/></svg><p>Safe</p>"#)]
+    #[case::style(r#"<style>body{display:none}</style><p>Safe</p>"#)]
+    #[case::js_href_and_onclick(
+        r#"<a href="javascript:alert(1)" onclick="steal()">Click</a><p>Safe</p>"#
+    )]
+    #[case::data_href(r#"<a href="data:text/html,<script>alert(1)</script>">Data</a><p>Safe</p>"#)]
+    #[case::vbscript_href(r#"<a href="vbscript:msgbox(1)">VB</a><p>Safe</p>"#)]
+    fn strips_xss_and_tracker_pixels(#[case] raw: &str) {
+        let cleaned = SanitizedHtml::from_raw(raw)
+            .unwrap_or_else(|| panic!("expected non-empty sanitized output for: {raw}"));
+        let s = cleaned.as_str();
+        assert!(s.contains("<p>Safe</p>"), "lost safe content in: {s}");
+        for forbidden in [
+            "<script",
+            "<iframe",
+            "<img",
+            "<svg",
+            "<style",
+            "onclick",
+            "onerror",
+            "onload",
+            "javascript:",
+            "data:text/html",
+            "vbscript:",
+        ] {
+            assert!(!s.contains(forbidden), "{forbidden} leaked into: {s}");
+        }
+    }
+
+    #[test]
+    fn hardens_links_and_allows_magnet() {
+        let raw = r#"<p><a href="https://example.org/info">Info</a> and <a href="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567">Magnet</a></p>"#;
+        let cleaned = SanitizedHtml::from_raw(raw).unwrap();
+        let s = cleaned.as_str();
+        assert!(s.contains(r#"href="https://example.org/info""#));
+        assert!(
+            s.contains(r#"href="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567""#)
+        );
+        assert!(s.contains(r#"rel="noopener noreferrer""#));
+        assert!(s.contains(r#"target="_blank""#));
+    }
+
+    #[rstest]
+    #[case::empty("", None)]
+    #[case::whitespace("   \n\t  ", None)]
+    #[case::stripped_to_empty("<script>alert(1)</script><img src='https://x.test/p.gif'>", None)]
+    #[case::preserves_newlines_without_rewriting("Line 1\nLine 2", Some("Line 1\nLine 2"))]
+    fn handles_empty_and_preserves_plain_text(#[case] raw: &str, #[case] expected: Option<&str>) {
+        assert_eq!(
+            SanitizedHtml::from_raw(raw)
+                .as_ref()
+                .map(SanitizedHtml::as_str),
+            expected
+        );
+    }
+
+    #[test]
+    fn respects_custom_byte_limit_on_multibyte_utf8_boundaries() {
+        let input = "aééé";
+        assert_eq!(
+            SanitizedHtml::from_raw_with_limit(input, 2)
+                .as_ref()
+                .map(SanitizedHtml::as_str),
+            Some("a")
+        );
+        assert_eq!(
+            SanitizedHtml::from_raw_with_limit(input, 3)
+                .as_ref()
+                .map(SanitizedHtml::as_str),
+            Some("aé")
+        );
+        assert_eq!(SanitizedHtml::from_raw_with_limit(input, 0), None);
+
+        let huge = "a".repeat(SanitizedHtml::DEFAULT_MAX_INPUT_BYTES - 1) + "éééé";
+        let cleaned = SanitizedHtml::from_raw(&huge).unwrap();
+        assert!(cleaned.as_str().len() <= SanitizedHtml::DEFAULT_MAX_INPUT_BYTES);
+    }
+
+    #[test]
+    fn from_stored_and_serde_validation() {
+        assert_eq!(SanitizedHtml::from_stored(String::new()), None);
+        let stored = SanitizedHtml::from_stored("<p>ok</p>".to_string()).unwrap();
+        assert_eq!(stored.as_str(), "<p>ok</p>");
+
+        let deserialized: SanitizedHtml =
+            serde_json::from_str(r#""<script>x()</script><p>hello</p>""#).unwrap();
+        assert_eq!(deserialized.as_str(), "<p>hello</p>");
+
+        // Empty or stripped-to-empty values fail deserialization rather than producing empty HTML
+        assert!(serde_json::from_str::<SanitizedHtml>(r#""""#).is_err());
+        assert!(serde_json::from_str::<SanitizedHtml>(r#""<script>alert(1)</script>""#).is_err());
+    }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title><![CDATA[Knaben Search & Releases]]></title>
+    <link>https://knaben.example.org</link>
+    <image>
+      <title>Should Not Overwrite Channel Title</title>
+    </image>
+    <item>
+      <title><![CDATA[Ubuntu 24.04 LTS [amd64]]]></title>
+      <guid>knaben-3000000</guid>
+      <pubDate>Mon, 28 Dec 2026 12:30:00 GMT</pubDate>
+      <size>4294967296</size>
+      <description>&lt;p&gt;Source: &lt;a href="https://rss.knaben.org//3000000"&gt;Listing&lt;/a&gt;&lt;/p&gt;</description>
+      <enclosure url="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&amp;dn=Ubuntu" type="application/x-bittorrent" />
+      <torznab:attr name="seeders" value="42" />
+      <torznab:attr name="leechers" value="7" />
+    </item>
+  </channel>
+</rss>

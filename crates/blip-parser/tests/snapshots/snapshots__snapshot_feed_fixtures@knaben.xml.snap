@@ -1,0 +1,20 @@
+---
+source: crates/blip-parser/tests/snapshots.rs
+expression: feed
+input_file: crates/blip-parser/tests/fixtures/knaben.xml
+---
+title: Knaben Search & Releases
+entries:
+  - guid: knaben-3000000
+    title: "Ubuntu 24.04 LTS [amd64]"
+    entry_url: "https://rss.knaben.org//3000000"
+    download_url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Ubuntu"
+    payload_kind: magnet
+    size_bytes: 4294967296
+    seeders: 42
+    peers: 7
+    category: ~
+    infohash: ~
+    summary:
+      html: "<p>Source: <a href=\"https://rss.knaben.org//3000000\" target=\"_blank\" rel=\"noopener noreferrer\">Listing</a></p>"
+    published_at: "2026-12-28T12:30:00Z"

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Debian Releases</title>
+  <link rel="self" href="https://example.org/feed.atom" />
+  <link rel="alternate" href="https://example.org/" />
+  <entry>
+    <author>
+      <name>Release Team</name>
+      <uri>https://example.org/team</uri>
+    </author>
+    <id>tag:example.org,2026:debian-13</id>
+    <title>Debian 13.1 &#x2014; Stable</title>
+    <updated>2026-12-28T15:00:00Z</updated>
+    <link rel="self" href="https://example.org/api/entry/13.1" />
+    <link rel="alternate" href="https://example.org/releases/13.1" />
+    <link rel="enclosure" href="https://example.org/dl/debian-13.1.torrent" type="application/x-bittorrent" length="700000000" />
+    <category term="linux" label="Linux ISOs" />
+    <summary>Short summary</summary>
+    <content type="html">&lt;p&gt;Full &lt;strong&gt;release notes&lt;/strong&gt;&lt;/p&gt;</content>
+  </entry>
+</feed>

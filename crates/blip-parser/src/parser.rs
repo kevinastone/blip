@@ -591,3 +591,159 @@ fn parse_summary(raw: &str) -> Option<Summary> {
         Some(Summary::PlainText(bounded.to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::empty("", None)]
+    #[case::whitespace("  \n\t ", None)]
+    #[case::plain_text("Line 1\nLine 2", Some(("plaintext", "Line 1\nLine 2")))]
+    #[case::html("<p>Hello <b>world</b></p>", Some(("html", "<p>Hello <b>world</b></p>")))]
+    #[case::script_only("<script>alert(1)</script>", None)]
+    fn parse_summary_classifies_plain_text_and_html(
+        #[case] raw: &str,
+        #[case] expected: Option<(&str, &str)>,
+    ) {
+        let got = parse_summary(raw);
+        assert_eq!(got.as_ref().map(|s| (s.kind_str(), s.as_str())), expected);
+    }
+
+    #[rstest]
+    #[case::rfc3339_utc("2026-12-28T12:00:00Z", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::rfc3339_plus_offset("2026-12-28T14:00:00+02:00", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::rfc3339_minus_offset("2026-12-28T07:00:00-05:00", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::rfc2822_offset("Mon, 28 Dec 2026 12:00:00 +0000", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::rfc2822_gmt("Mon, 28 Dec 2026 12:00:00 GMT", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::rfc2822_utc_suffix("Mon, 28 Dec 2026 12:00:00 UTC", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::naive_sql("2026-12-28 12:00:00", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::naive_iso("2026-12-28T12:00:00", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::naive_rfc2822("Mon, 28 Dec 2026 12:00:00", Some((2026, 12, 28, 12, 0, 0)))]
+    #[case::date_only_trimmed("  2026-12-28  ", Some((2026, 12, 28, 0, 0, 0)))]
+    #[case::empty("", None)]
+    #[case::whitespace("   ", None)]
+    #[case::garbage("not-a-date", None)]
+    #[case::invalid_calendar("2026-99-99", None)]
+    fn parses_various_feed_datetime_formats(
+        #[case] raw: &str,
+        #[case] expected: Option<(i32, u32, u32, u32, u32, u32)>,
+    ) {
+        let expected_dt = expected
+            .map(|(y, m, d, hh, mm, ss)| Utc.with_ymd_and_hms(y, m, d, hh, mm, ss).unwrap());
+        assert_eq!(parse_feed_datetime(raw), expected_dt);
+    }
+
+    #[rstest]
+    #[case::magnet_no_mime(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+        None,
+        Some(PayloadKind::Magnet)
+    )]
+    #[case::magnet_overrides_torrent_mime(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+        Some("application/x-bittorrent"),
+        Some(PayloadKind::Magnet)
+    )]
+    #[case::nzb_mime(
+        "https://indexer.example/download/42",
+        Some("application/x-nzb"),
+        Some(PayloadKind::Nzb)
+    )]
+    #[case::nzb_mime_uppercase(
+        "https://indexer.example/download/42",
+        Some("APPLICATION/NZB+XML"),
+        Some(PayloadKind::Nzb)
+    )]
+    #[case::torrent_mime(
+        "https://tracker.example/file/42",
+        Some("application/x-bittorrent"),
+        Some(PayloadKind::Torrent)
+    )]
+    #[case::nzb_ext_with_query(
+        "https://indexer.example/files/release.NZB?apikey=secret",
+        None,
+        Some(PayloadKind::Nzb)
+    )]
+    #[case::newznab_t_get_start(
+        "https://indexer.example/api?t=get&id=12345",
+        None,
+        Some(PayloadKind::Nzb)
+    )]
+    #[case::newznab_t_get_middle(
+        "https://indexer.example/api?apikey=abc&t=get&id=12345",
+        None,
+        Some(PayloadKind::Nzb)
+    )]
+    #[case::getnzb_path(
+        "https://indexer.example/getnzb/abc123?i=1&r=key",
+        None,
+        Some(PayloadKind::Nzb)
+    )]
+    #[case::torrent_ext_with_query(
+        "https://tracker.example/files/release.TORRENT?passkey=abc",
+        None,
+        Some(PayloadKind::Torrent)
+    )]
+    #[case::download_php_query(
+        "https://tracker.example/download.php?id=99&passkey=abc",
+        None,
+        Some(PayloadKind::Torrent)
+    )]
+    #[case::html_page("https://example.org/details/release-1", Some("text/html"), None)]
+    #[case::plain_web_url("https://example.org/blog/post", None, None)]
+    fn classifies_media_urls_and_mime_types(
+        #[case] url: &str,
+        #[case] mime: Option<&str>,
+        #[case] expected: Option<PayloadKind>,
+    ) {
+        assert_eq!(classify_media(url, mime), expected);
+    }
+
+    #[rstest]
+    #[case::hex_lower("0123456789abcdef0123456789abcdef01234567", true)]
+    #[case::hex_upper("ABCDEF0123456789ABCDEF0123456789ABCDEF01", true)]
+    #[case::hex_trimmed("  0123456789abcdef0123456789abcdef01234567  ", true)]
+    #[case::base32("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", true)]
+    #[case::empty("", false)]
+    #[case::too_short("1234", false)]
+    #[case::len_39("0123456789abcdef0123456789abcdef0123456", false)]
+    #[case::len_41("0123456789abcdef0123456789abcdef012345678", false)]
+    #[case::non_hex_40("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", false)]
+    #[case::punctuation_32("ABCDEFGHIJKLMNOPQRSTUVWXYZ23456!", false)]
+    fn validates_btih_infohashes(#[case] hash: &str, #[case] expected: bool) {
+        assert_eq!(is_valid_btih(hash), expected);
+    }
+
+    #[rstest]
+    #[case::skips_media_urls(
+        r#"<p>Torrent: https://tracker.example/dl/1.torrent
+            Download: https://indexer.example/getnzb/abc
+            Details: <a href="https://details.example/item/42">here</a>.</p>"#,
+        None,
+        Some("https://details.example/item/42")
+    )]
+    #[case::skips_download_url_and_strips_trailing_punctuation(
+        "Primary https://example.org/file.bin, mirror: (https://example.org/page/1).",
+        Some("https://example.org/file.bin"),
+        Some("https://example.org/page/1")
+    )]
+    #[case::only_media_returns_none(
+        "https://example.org/a.nzb https://example.org/b.torrent",
+        None,
+        None
+    )]
+    fn extracts_first_non_media_web_url_from_summary(
+        #[case] raw: &str,
+        #[case] download_url: Option<&str>,
+        #[case] expected: Option<&str>,
+    ) {
+        assert_eq!(
+            extract_first_web_url(raw, download_url).as_deref(),
+            expected
+        );
+    }
+}
