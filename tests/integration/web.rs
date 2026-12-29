@@ -266,6 +266,7 @@ async fn sse_events_stream_delivers_polled_notifications() {
         .oneshot(
             Request::builder()
                 .uri("/api/v1/events")
+                .header(header::ACCEPT_ENCODING, "gzip")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -279,10 +280,31 @@ async fn sse_events_stream_delivers_polled_notifications() {
         .to_str()
         .unwrap();
     assert!(content_type.starts_with("text/event-stream"));
+    assert_eq!(
+        resp.headers()
+            .get("x-accel-buffering")
+            .and_then(|v| v.to_str().ok()),
+        Some("no")
+    );
+    assert!(
+        resp.headers().get(header::CONTENT_ENCODING).is_none(),
+        "SSE stream must not be compressed"
+    );
+
+    let mut body = resp.into_body();
+    let initial_frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .expect("timed out waiting for initial SSE comment frame")
+        .expect("stream ended early")
+        .expect("frame error");
+    let initial_chunk = String::from_utf8(initial_frame.into_data().unwrap().to_vec()).unwrap();
+    assert!(
+        initial_chunk.contains(": connected"),
+        "got: {initial_chunk}"
+    );
 
     poller.notify_polled(2);
 
-    let mut body = resp.into_body();
     let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
         .await
         .expect("timed out waiting for SSE frame")

@@ -185,6 +185,15 @@ httpRoute:
   hostnames: []
     # - blip.home.arpa
   rules:
+    # Disable request timeouts on the long-lived SSE stream so gateways (e.g. Envoy Gateway)
+    # do not terminate `/api/v1/events` after their default route timeout.
+    - matches:
+        - path:
+            type: Exact
+            value: /api/v1/events
+      timeouts:
+        request: 0s
+        backendRequest: 0s
     - matches:
         - path:
             type: PathPrefix

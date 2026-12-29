@@ -3,6 +3,8 @@ use std::time::Duration;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::header::HeaderName;
+use axum::response::IntoResponse;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -55,22 +57,22 @@ enum SsePollPayload {
     Lagged { skipped: u64 },
 }
 
-async fn events_stream(
-    State(svc): State<AppService>,
-) -> Sse<impl tokio_stream::Stream<Item = Result<Event, axum::Error>>> {
+async fn events_stream(State(svc): State<AppService>) -> impl IntoResponse {
     let rx = svc.subscribe_poll_events();
-    let stream = BroadcastStream::new(rx).map(|msg| {
+    let initial = tokio_stream::once(Ok(Event::default().comment("connected")));
+    let updates = BroadcastStream::new(rx).map(|msg| {
         let payload = match msg {
             Ok(event) => SsePollPayload::Completed(event),
             Err(BroadcastStreamRecvError::Lagged(skipped)) => SsePollPayload::Lagged { skipped },
         };
         Event::default().event("polled").json_data(payload)
     });
-    Sse::new(stream).keep_alive(
+    let sse = Sse::new(initial.chain(updates)).keep_alive(
         KeepAlive::new()
-            .interval(Duration::from_secs(30))
+            .interval(Duration::from_secs(15))
             .text("keep-alive"),
-    )
+    );
+    ([(HeaderName::from_static("x-accel-buffering"), "no")], sse)
 }
 
 /// JSON request extractor that maps Serde/domain newtype validation failures into
