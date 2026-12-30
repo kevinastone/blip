@@ -462,16 +462,15 @@ impl Store {
     }
 
     pub async fn list_entries(&self, filter: &EntryFilter) -> AppResult<EntryListPage> {
-        let cond = entry_filter_condition(filter);
         let total_matching = entries::Entity::find()
-            .filter(cond.clone())
+            .filter(filter)
             .count(&self.db)
             .await?;
 
         let (sort_col, dir) = filter.sort.order_spec();
         let rows = entries::Entity::find()
             .find_also_related(watchlists::Entity)
-            .filter(cond)
+            .filter(filter)
             .order_by(sort_col, dir.clone())
             .order_by(entries::Column::Id, dir)
             .limit(filter.page.limit)
@@ -527,22 +526,9 @@ impl Store {
             return Ok(0);
         }
 
-        let cond = add_common_entry_predicates(
-            Condition::all()
-                .add(entries::Column::IsRead.eq(false))
-                .add_option(
-                    input
-                        .entry_ids
-                        .as_ref()
-                        .map(|ids| entries::Column::Id.is_in(ids.clone())),
-                )
-                .add_option(input.before_id.map(|id| entries::Column::Id.lte(id))),
-            &input.scope,
-        );
-
         let res = entries::Entity::update_many()
             .col_expr(entries::Column::IsRead, Expr::value(true))
-            .filter(cond)
+            .filter(input)
             .exec(&self.db)
             .await?;
         Ok(res.rows_affected)
@@ -949,47 +935,65 @@ impl EntrySortOrder {
     }
 }
 
-fn entry_filter_condition(filter: &EntryFilter) -> Condition {
-    let status_expr = match filter.status {
-        EntryStatusFilter::Unread => Some(entries::Column::IsRead.eq(false)),
-        EntryStatusFilter::Read => Some(entries::Column::IsRead.eq(true)),
-        EntryStatusFilter::All => None,
-    };
-    add_common_entry_predicates(
-        Condition::all().add_option(status_expr).add_option(
-            filter
-                .starred_only
-                .then(|| entries::Column::IsStarred.eq(true)),
-        ),
-        &filter.scope,
-    )
+impl From<&EntryScope> for Condition {
+    fn from(scope: &EntryScope) -> Self {
+        Condition::all()
+            .add_option(
+                scope
+                    .watchlist_id
+                    .map(|id| entries::Column::WatchlistId.eq(id)),
+            )
+            .add_option(scope.tag.as_ref().map(|tag| {
+                let subq = Query::select()
+                    .column(watchlists::Column::Id)
+                    .from(watchlists::Entity)
+                    .and_where(ExprTrait::eq(
+                        Expr::col(watchlists::Column::Tag),
+                        tag.as_str(),
+                    ))
+                    .to_owned();
+                entries::Column::WatchlistId.in_subquery(subq)
+            }))
+            .add_option(scope.q.as_ref().map(|q| {
+                let pattern = format!("%{}%", escape_like_pattern(&q.to_lowercase()));
+                Expr::expr(Func::lower(Expr::col((
+                    entries::Entity,
+                    entries::Column::Title,
+                ))))
+                .like(LikeExpr::new(pattern).escape('\\'))
+            }))
+    }
 }
 
-fn add_common_entry_predicates(cond: Condition, scope: &EntryScope) -> Condition {
-    cond.add_option(
-        scope
-            .watchlist_id
-            .map(|id| entries::Column::WatchlistId.eq(id)),
-    )
-    .add_option(scope.tag.as_ref().map(|tag| {
-        let subq = Query::select()
-            .column(watchlists::Column::Id)
-            .from(watchlists::Entity)
-            .and_where(ExprTrait::eq(
-                Expr::col(watchlists::Column::Tag),
-                tag.as_str(),
-            ))
-            .to_owned();
-        entries::Column::WatchlistId.in_subquery(subq)
-    }))
-    .add_option(scope.q.as_ref().map(|q| {
-        let pattern = format!("%{}%", escape_like_pattern(&q.to_lowercase()));
-        Expr::expr(Func::lower(Expr::col((
-            entries::Entity,
-            entries::Column::Title,
-        ))))
-        .like(LikeExpr::new(pattern).escape('\\'))
-    }))
+impl From<&EntryFilter> for Condition {
+    fn from(filter: &EntryFilter) -> Self {
+        let status_expr = match filter.status {
+            EntryStatusFilter::Unread => Some(entries::Column::IsRead.eq(false)),
+            EntryStatusFilter::Read => Some(entries::Column::IsRead.eq(true)),
+            EntryStatusFilter::All => None,
+        };
+        Condition::from(&filter.scope)
+            .add_option(status_expr)
+            .add_option(
+                filter
+                    .starred_only
+                    .then(|| entries::Column::IsStarred.eq(true)),
+            )
+    }
+}
+
+impl From<&BulkMarkReadInput> for Condition {
+    fn from(input: &BulkMarkReadInput) -> Self {
+        Condition::from(&input.scope)
+            .add(entries::Column::IsRead.eq(false))
+            .add_option(
+                input
+                    .entry_ids
+                    .as_ref()
+                    .map(|ids| entries::Column::Id.is_in(ids.clone())),
+            )
+            .add_option(input.before_id.map(|id| entries::Column::Id.lte(id)))
+    }
 }
 
 fn escape_like_pattern(raw: &str) -> String {
