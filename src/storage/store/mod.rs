@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use sea_orm::prelude::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, DbErr, EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Set, TransactionTrait,
+    DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 
@@ -27,9 +27,6 @@ use crate::error::{AppError, AppResult};
 use self::mapping::{
     map_entry, map_pollable_watchlist, map_watchlist, new_watchlist_active_model, set_if_changed,
 };
-
-const UNREAD_COUNT_SQL: &str = "COUNT(CASE WHEN is_read = FALSE THEN 1 END)";
-const STARRED_COUNT_SQL: &str = "COUNT(CASE WHEN is_starred = TRUE THEN 1 END)";
 
 #[derive(Clone)]
 pub struct Store {
@@ -461,8 +458,14 @@ impl Store {
         let agg = entries::Entity::find()
             .select_only()
             .column_as(entries::Column::Id.count(), "total")
-            .column_as(Expr::cust(UNREAD_COUNT_SQL), "unread")
-            .column_as(Expr::cust(STARRED_COUNT_SQL), "starred")
+            .column_as(
+                Expr::expr(Expr::case(entries::Column::IsRead.eq(false), 1)).count(),
+                "unread",
+            )
+            .column_as(
+                Expr::expr(Expr::case(entries::Column::IsStarred.eq(true), 1)).count(),
+                "starred",
+            )
             .into_model::<GlobalEntryCountsAgg>()
             .one(&self.db)
             .await?
@@ -497,7 +500,10 @@ impl Store {
             .select_only()
             .column(entries::Column::WatchlistId)
             .column_as(entries::Column::Id.count(), "total_count")
-            .column_as(Expr::cust(UNREAD_COUNT_SQL), "unread_count")
+            .column_as(
+                Expr::expr(Expr::case(entries::Column::IsRead.eq(false), 1)).count(),
+                "unread_count",
+            )
             .apply_if(watchlist_id, |q, id| {
                 q.filter(entries::Column::WatchlistId.eq(id))
             })
