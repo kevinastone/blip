@@ -343,12 +343,12 @@
   class="my-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2.5"
 >
   <nav
-    class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
+    class="inline-flex h-8.5 shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
     aria-label="Entry view filter"
   >
     <a
       href={unreadUrl}
-      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {!query.starred &&
+      class="inline-flex h-full items-center rounded px-2.5 text-[12.5px] font-medium transition-colors {!query.starred &&
       query.status === 'unread'
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
@@ -357,7 +357,7 @@
     </a>
     <a
       href={starredUrl}
-      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {query.starred
+      class="inline-flex h-full items-center rounded px-2.5 text-[12.5px] font-medium transition-colors {query.starred
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
     >
@@ -365,7 +365,7 @@
     </a>
     <a
       href={allUrl}
-      class="rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors {!query.starred &&
+      class="inline-flex h-full items-center rounded px-2.5 text-[12.5px] font-medium transition-colors {!query.starred &&
       query.status !== 'unread'
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
@@ -398,7 +398,7 @@
     {/if}
 
     <select
-      class="input-ctrl"
+      class="input-ctrl min-w-44"
       aria-label="Sort order"
       value={effectiveSort}
       onchange={(ev) => updateQuery({ sort: ev.currentTarget.value as EntrySortOrder })}
