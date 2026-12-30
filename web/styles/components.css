@@ -1,6 +1,6 @@
 @layer components {
   .input-ctrl {
-    @apply h-8.5 rounded-md border border-border bg-bg px-2.5 text-[13px] leading-5 text-ink placeholder:text-dim focus:border-accent focus:outline-none;
+    @apply h-9 rounded-md border border-border bg-bg px-3 text-sm leading-5 text-ink placeholder:text-dim focus:border-accent focus:outline-none;
   }
 
   select.input-ctrl {
@@ -18,7 +18,7 @@
     }
 
     select.input-ctrl::picker(select) {
-      @apply mt-1 rounded-md border border-border bg-elevated p-1 text-[13px] text-ink shadow-lg;
+      @apply mt-1 rounded-md border border-border bg-elevated p-1 text-sm text-ink shadow-lg;
     }
 
     select.input-ctrl::picker-icon {
@@ -45,10 +45,10 @@
   }
 
   .btn {
-    @apply inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-elevated px-2.5 text-[12.5px] font-medium whitespace-nowrap text-ink transition-colors hover:enabled:border-dim hover:enabled:bg-hover disabled:cursor-not-allowed disabled:opacity-45;
+    @apply inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-elevated px-3 text-sm font-medium whitespace-nowrap text-ink transition-colors hover:enabled:border-dim hover:enabled:bg-hover disabled:cursor-not-allowed disabled:opacity-45;
 
     &.btn-sm {
-      @apply h-auto px-2 py-0.75 text-[12px];
+      @apply h-7 px-2 text-xs;
     }
 
     &.btn-primary {
@@ -73,6 +73,6 @@
   }
 
   .badge {
-    @apply inline-flex items-center rounded border border-transparent px-1.5 py-px font-mono text-[11px] font-semibold;
+    @apply inline-flex items-center rounded border border-transparent px-1.5 py-px font-mono text-2xs font-semibold;
   }
 }

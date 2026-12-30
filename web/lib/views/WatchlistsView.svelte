@@ -227,17 +227,17 @@
 
 {#if status}
   <div
-    class="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2.5 text-[13px] text-muted"
+    class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-elevated px-3 py-2 text-sm text-muted"
   >
     <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span>
         <strong class="text-ink">Reconcile Mode:</strong>
-        <span class="font-mono text-[11.5px]">{status.reconcile_mode}</span>
+        <span class="font-mono text-xs">{status.reconcile_mode}</span>
       </span>
       <span>·</span>
       <span>
         <strong class="text-ink">Default Poll Interval:</strong>
-        <span class="font-mono text-[11.5px]">
+        <span class="font-mono text-xs">
           {formatDefaultInterval(status.polling.default_interval_secs)}
         </span>
       </span>
@@ -245,7 +245,7 @@
         <span>·</span>
         <span>
           <strong class="text-ink">Retention Window:</strong>
-          <span class="font-mono text-[11.5px]">
+          <span class="font-mono text-xs">
             {status.retention.max_entries_per_watchlist}/feed
           </span>
         </span>
@@ -253,7 +253,7 @@
       <span>·</span>
       <span>
         <strong class="text-ink">Backend:</strong>
-        <span class="font-mono text-[11.5px]">{status.database_backend}</span>
+        <span class="font-mono text-xs">{status.database_backend}</span>
       </span>
     </div>
 
@@ -264,18 +264,18 @@
 {/if}
 
 {#if bannerError}
-  <div class="mt-3.5 rounded-lg border border-danger bg-elevated px-3 py-2.5 text-[13px] text-danger">
+  <div class="mt-4 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger">
     {bannerError}
   </div>
 {/if}
 
 {#if !strictMode}
-  <section class="mt-3.5 rounded-lg border border-border bg-elevated px-4 py-3.5">
-    <h2 class="mt-0 mb-2.5 text-[15px] font-semibold">Add RSS / Atom Watchlist</h2>
+  <section class="mt-4 rounded-lg border border-border bg-elevated p-4">
+    <h2 class="mt-0 mb-3 text-base font-semibold">Add RSS / Atom Watchlist</h2>
     <form onsubmit={handleAddSubmit}>
-      <div class="grid grid-cols-1 gap-2.5 md:grid-cols-[2fr_1.2fr_0.8fr_0.9fr]">
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-[2fr_1.2fr_0.8fr_0.9fr]">
         <div class="flex flex-col gap-1">
-          <label for="add-feed-url" class="text-[12px] text-muted">
+          <label for="add-feed-url" class="text-xs text-muted">
             Feed URL (RSS / Atom / Torznab / Newznab)
           </label>
           <input
@@ -289,7 +289,7 @@
         </div>
 
         <div class="flex flex-col gap-1">
-          <label for="add-title" class="text-[12px] text-muted">Title (optional)</label>
+          <label for="add-title" class="text-xs text-muted">Title (optional)</label>
           <input
             type="text"
             id="add-title"
@@ -300,7 +300,7 @@
         </div>
 
         <div class="flex flex-col gap-1">
-          <label for="add-tag" class="text-[12px] text-muted">Tag (optional)</label>
+          <label for="add-tag" class="text-xs text-muted">Tag (optional)</label>
           <input
             type="text"
             id="add-tag"
@@ -311,7 +311,7 @@
         </div>
 
         <div class="flex flex-col gap-1">
-          <label for="add-interval" class="text-[12px] text-muted">Poll Override (secs)</label>
+          <label for="add-interval" class="text-xs text-muted">Poll Override (secs)</label>
           <input
             type="number"
             id="add-interval"
@@ -323,7 +323,7 @@
         </div>
       </div>
 
-      <div class="mt-2.5 flex flex-wrap items-center gap-2">
+      <div class="mt-3 flex flex-wrap items-center gap-2">
         <button type="submit" class="btn btn-primary" disabled={addSubmitting}>
           {addSubmitting ? 'Adding…' : '+ Add Watchlist'}
         </button>
@@ -334,30 +334,30 @@
     </form>
 
     {#if previewError || previewData}
-      <div class="mt-3 border-t border-border pt-2.5">
+      <div class="mt-4 border-t border-border pt-3">
         {#if previewError}
-          <p class="m-0 text-[12px] text-danger">{previewError}</p>
+          <p class="m-0 text-xs text-danger">{previewError}</p>
         {:else if previewData}
-          <div class="mb-2 text-[13px] text-muted">
+          <div class="mb-2 text-sm text-muted">
             Parsed “{previewData.title ?? 'Untitled Feed'}” — showing {previewData.entries.length}
             sample entries:
           </div>
           <div class="overflow-hidden rounded-lg border border-border bg-bg">
             {#each previewData.entries as item, idx (item.guid)}
               <div
-                class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 border-b border-border px-3 py-2 last:border-b-0"
+                class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-3 py-2 last:border-b-0"
               >
                 <div class="flex min-w-0 flex-col gap-1">
-                  <div class="wrap-break-word text-[13.5px] font-medium text-ink">{item.title}</div>
-                  <div class="flex flex-wrap items-center gap-1.75 text-[12px] text-muted">
+                  <div class="wrap-break-word text-sm font-medium text-ink">{item.title}</div>
+                  <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
                     <span class="badge {payloadBadgeClasses(item.payload_kind)}">
                       {item.payload_kind.toUpperCase()}
                     </span>
                     {#if formatSize(item.size_bytes)}
-                      <span class="font-mono text-[11.5px]">{formatSize(item.size_bytes)}</span>
+                      <span class="font-mono">{formatSize(item.size_bytes)}</span>
                     {/if}
                     {#if formatSwarm(item.seeders, item.peers)}
-                      <span class="font-mono text-[11.5px] text-success">
+                      <span class="font-mono text-success">
                         {formatSwarm(item.seeders, item.peers)}
                       </span>
                     {/if}
@@ -383,8 +383,8 @@
   </section>
 {/if}
 
-<section class="mt-3.5 rounded-lg border border-border bg-elevated px-4 py-3.5">
-  <h2 class="mt-0 mb-2.5 text-[15px] font-semibold">
+<section class="mt-4 rounded-lg border border-border bg-elevated p-4">
+  <h2 class="mt-0 mb-3 text-base font-semibold">
     Configured Watchlists ({watchlists.length})
   </h2>
 
@@ -395,21 +395,21 @@
     </div>
   {:else}
     <div class="overflow-x-auto">
-      <table class="w-full border-collapse text-[13px]">
+      <table class="w-full border-collapse text-sm">
         <thead>
-          <tr class="border-b border-border text-left text-[12px] font-semibold text-muted">
-            <th class="px-2.5 py-2.25">Watchlist</th>
-            <th class="px-2.5 py-2.25">Feed URL</th>
-            <th class="px-2.5 py-2.25">Cadence</th>
-            <th class="px-2.5 py-2.25">Last Poll</th>
-            <th class="px-2.5 py-2.25">Unread</th>
-            <th class="px-2.5 py-2.25">Actions</th>
+          <tr class="border-b border-border text-left text-xs font-semibold text-muted">
+            <th class="px-3 py-2">Watchlist</th>
+            <th class="px-3 py-2">Feed URL</th>
+            <th class="px-3 py-2">Cadence</th>
+            <th class="px-3 py-2">Last Poll</th>
+            <th class="px-3 py-2">Unread</th>
+            <th class="px-3 py-2">Actions</th>
           </tr>
         </thead>
         <tbody>
           {#each watchlists as wl (wl.id)}
             <tr class="border-b border-border last:border-b-0">
-              <td class="px-2.5 py-2.25 align-middle">
+              <td class="px-3 py-2 align-middle">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <a
                     href={buildEntriesHref({ status: 'unread', watchlist_id: wl.id })}
@@ -435,28 +435,28 @@
               </td>
 
               <td
-                class="max-w-85 truncate px-2.5 py-2.25 align-middle font-mono text-[11.5px] text-muted"
+                class="max-w-85 truncate px-3 py-2 align-middle font-mono text-xs text-muted"
                 title={wl.url}
               >
                 {wl.url}
               </td>
 
-              <td class="px-2.5 py-2.25 align-middle font-mono text-[11.5px]">
+              <td class="px-3 py-2 align-middle font-mono text-xs">
                 {watchlistIntervalLabel(wl)}
               </td>
 
-              <td class="px-2.5 py-2.25 align-middle">
+              <td class="px-3 py-2 align-middle">
                 <div>{wl.poll.last_polled_at ? formatRelativeTime(wl.poll.last_polled_at) : 'never'}</div>
                 {#if wl.poll.last_error}
-                  <div class="text-[12px] text-danger" title={wl.poll.last_error}>
+                  <div class="text-xs text-danger" title={wl.poll.last_error}>
                     ⚠ {wl.poll.last_error}
                   </div>
                 {:else if wl.poll.last_polled_at}
-                  <div class="text-[11.5px] text-success">Healthy</div>
+                  <div class="text-xs text-success">Healthy</div>
                 {/if}
               </td>
 
-              <td class="px-2.5 py-2.25 align-middle font-mono text-[11.5px]">
+              <td class="px-3 py-2 align-middle font-mono text-xs">
                 <a
                   href={buildEntriesHref({ status: 'unread', watchlist_id: wl.id })}
                   class="hover:text-accent hover:underline"
@@ -466,7 +466,7 @@
                 <span class="text-dim">/ {wl.counts.total}</span>
               </td>
 
-              <td class="px-2.5 py-2.25 align-middle">
+              <td class="px-3 py-2 align-middle">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -520,11 +520,11 @@
 
             {#if !strictMode && !wl.managed_by_config && editingId === wl.id}
               <tr class="border-b border-border bg-bg last:border-b-0">
-                <td colspan="6" class="px-3 py-3.5">
+                <td colspan="6" class="p-4">
                   <form onsubmit={(ev) => handleEditSubmit(ev, wl.id)}>
-                    <div class="grid grid-cols-1 gap-2.5 md:grid-cols-[2fr_1.2fr_0.8fr_0.9fr]">
+                    <div class="grid grid-cols-1 gap-3 md:grid-cols-[2fr_1.2fr_0.8fr_0.9fr]">
                       <div class="flex flex-col gap-1">
-                        <label for="edit-title-{wl.id}" class="text-[12px] text-muted">Title</label>
+                        <label for="edit-title-{wl.id}" class="text-xs text-muted">Title</label>
                         <input
                           type="text"
                           id="edit-title-{wl.id}"
@@ -535,7 +535,7 @@
                       </div>
 
                       <div class="flex flex-col gap-1">
-                        <label for="edit-tag-{wl.id}" class="text-[12px] text-muted">
+                        <label for="edit-tag-{wl.id}" class="text-xs text-muted">
                           Tag (optional)
                         </label>
                         <input
@@ -548,7 +548,7 @@
                       </div>
 
                       <div class="flex flex-col gap-1">
-                        <label for="edit-interval-{wl.id}" class="text-[12px] text-muted">
+                        <label for="edit-interval-{wl.id}" class="text-xs text-muted">
                           Poll Override (secs)
                         </label>
                         <input
@@ -562,7 +562,7 @@
                       </div>
 
                       <div class="flex flex-col gap-1">
-                        <label for="edit-url-{wl.id}" class="text-[12px] text-muted">
+                        <label for="edit-url-{wl.id}" class="text-xs text-muted">
                           Replace Feed URL (optional)
                         </label>
                         <input
@@ -575,7 +575,7 @@
                       </div>
                     </div>
 
-                    <div class="mt-2.5 flex flex-wrap items-center gap-2">
+                    <div class="mt-3 flex flex-wrap items-center gap-2">
                       <button type="submit" class="btn btn-sm btn-primary" disabled={editSubmitting}>
                         {editSubmitting ? 'Saving…' : 'Save Changes'}
                       </button>
@@ -590,7 +590,7 @@
                         Cancel
                       </button>
                       {#if editError}
-                        <span class="text-[12.5px] text-danger">{editError}</span>
+                        <span class="text-xs text-danger">{editError}</span>
                       {/if}
                     </div>
                   </form>

@@ -48,14 +48,14 @@
 </script>
 
 <article
-  class="grid grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5 border-b border-border px-3 py-2.25 transition-colors last:border-b-0 hover:bg-hover md:grid-cols-[28px_minmax(0,1fr)_auto] {focused
+  class="grid grid-cols-[24px_minmax(0,1fr)] items-center gap-3 border-b border-border px-3 py-2 transition-colors last:border-b-0 hover:bg-hover md:grid-cols-[28px_minmax(0,1fr)_auto] {focused
     ? 'bg-active shadow-[inset_3px_0_0_var(--color-accent)]'
     : ''} {entry.is_read ? 'opacity-58' : ''}"
   data-entry-id={entry.id}
 >
   <button
     type="button"
-    class="cursor-pointer border-0 bg-transparent p-0.5 text-[16px] leading-none transition-colors hover:text-warn {entry.is_starred
+    class="cursor-pointer border-0 bg-transparent p-0.5 text-base leading-none transition-colors hover:text-warn {entry.is_starred
       ? 'text-warn'
       : 'text-dim'}"
     onclick={() => onToggleStar(entry)}
@@ -69,7 +69,7 @@
     <div class="flex min-w-0 items-baseline gap-2">
       <a
         href="/entries/{entry.id}"
-        class="wrap-break-word text-[14px] text-ink hover:text-accent hover:underline {entry.is_read
+        class="wrap-break-word text-sm text-ink hover:text-accent hover:underline {entry.is_read
           ? 'font-normal'
           : 'font-semibold'}"
       >

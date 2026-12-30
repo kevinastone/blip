@@ -22,7 +22,7 @@
   let swarmLabel = $derived(formatSwarm(entry.seeders, entry.peers))
 </script>
 
-<div class="flex flex-wrap items-center gap-1.75 text-[12px] text-muted {className}">
+<div class="flex flex-wrap items-center gap-2 text-xs text-muted {className}">
   <span class="badge {payloadBadgeClasses(entry.payload_kind)}">
     {entry.payload_kind.toUpperCase()}
   </span>
@@ -44,11 +44,11 @@
   {/if}
 
   {#if sizeLabel}
-    <span class="font-mono text-[11.5px]">{sizeLabel}</span>
+    <span class="font-mono">{sizeLabel}</span>
   {/if}
 
   {#if swarmLabel}
-    <span class="font-mono text-[11.5px] text-success">{swarmLabel}</span>
+    <span class="font-mono text-success">{swarmLabel}</span>
   {/if}
 
   {#if entry.category}

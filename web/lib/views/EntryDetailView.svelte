@@ -107,17 +107,17 @@
 </svelte:head>
 
 {#if loading}
-  <div class="mt-3.5 rounded-lg border border-border bg-elevated px-5 py-11 text-center text-muted">
+  <div class="mt-4 rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
     Loading entry…
   </div>
 {:else if errorMsg || !entry}
-  <div class="mt-3.5 rounded-lg border border-danger bg-elevated px-4 py-4 text-danger">
+  <div class="mt-4 rounded-lg border border-danger bg-elevated p-4 text-danger">
     <p class="mb-3">{errorMsg ?? 'Entry not found'}</p>
     <a href="/" class="btn btn-sm">← Back to Unread</a>
   </div>
 {:else}
   <div
-    class="my-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2.5"
+    class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-elevated p-3"
   >
     <div class="flex flex-wrap items-center gap-2">
       <a href="/" class="btn btn-sm">← Back to Unread</a>
@@ -195,8 +195,8 @@
     </div>
   </div>
 
-  <article class="rounded-lg border border-border bg-elevated px-4 py-3.5">
-    <h1 class="m-0 wrap-break-word text-[18px] leading-snug font-semibold text-ink">
+  <article class="rounded-lg border border-border bg-elevated p-4">
+    <h1 class="m-0 wrap-break-word text-lg leading-snug font-semibold text-ink">
       {#if entry.entry_url}
         <a
           href={entry.entry_url}
@@ -214,7 +214,7 @@
     <EntryMeta {entry} statusContext="all" class="mt-2" />
 
     <dl
-      class="mt-3.5 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-y border-border py-3 text-[12.5px]"
+      class="mt-4 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2 border-y border-border py-3 text-xs"
     >
       {#if entry.entry_url}
         <dt class="font-semibold text-muted">Original</dt>
@@ -223,7 +223,7 @@
             href={entry.entry_url}
             target="_blank"
             rel="noopener noreferrer"
-            class="font-mono text-[12px] text-accent hover:underline"
+            class="font-mono text-accent hover:underline"
           >
             {entry.entry_url}
           </a>
@@ -237,7 +237,7 @@
             href={entry.download_url}
             target="_blank"
             rel="noopener noreferrer"
-            class="font-mono text-[12px] text-accent hover:underline"
+            class="font-mono text-accent hover:underline"
           >
             {entry.download_url}
           </a>
@@ -246,7 +246,7 @@
 
       {#if entry.infohash}
         <dt class="font-semibold text-muted">Infohash</dt>
-        <dd class="m-0 break-all font-mono text-[11.5px]">{entry.infohash}</dd>
+        <dd class="m-0 break-all font-mono">{entry.infohash}</dd>
       {/if}
 
       {#if entry.published_at}
@@ -262,7 +262,7 @@
       </dd>
     </dl>
 
-    <div class="mt-3.5">
+    <div class="mt-4">
       {#if entry.summary}
         {#if 'html' in entry.summary}
           <!-- eslint-disable-next-line svelte/no-at-html-tags -- server-side ammonia sanitized HTML -->

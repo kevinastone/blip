@@ -310,7 +310,7 @@
 
 {#if query.watchlist_id !== null || query.tag}
   <div
-    class="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-[13px]"
+    class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-sm"
   >
     <div class="flex flex-wrap items-center gap-2">
       {#if query.watchlist_id !== null}
@@ -333,22 +333,22 @@
         <span class="badge bg-accent/12 text-accent">#{query.tag}</span>
       {/if}
     </div>
-    <a href="/" class="text-[12px] text-muted hover:text-ink hover:underline">
+    <a href="/" class="text-xs text-muted hover:text-ink hover:underline">
       View all feeds
     </a>
   </div>
 {/if}
 
 <div
-  class="my-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-elevated px-3 py-2.5"
+  class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-elevated p-3"
 >
   <nav
-    class="inline-flex h-8.5 shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
+    class="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
     aria-label="Entry view filter"
   >
     <a
       href={unreadUrl}
-      class="inline-flex h-full items-center rounded px-2.5 text-[12.5px] font-medium transition-colors {!query.starred &&
+      class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {!query.starred &&
       query.status === 'unread'
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
@@ -357,7 +357,7 @@
     </a>
     <a
       href={starredUrl}
-      class="inline-flex h-full items-center rounded px-2.5 text-[12.5px] font-medium transition-colors {query.starred
+      class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {query.starred
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
     >
@@ -365,7 +365,7 @@
     </a>
     <a
       href={allUrl}
-      class="inline-flex h-full items-center rounded px-2.5 text-[12.5px] font-medium transition-colors {!query.starred &&
+      class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {!query.starred &&
       query.status !== 'unread'
         ? 'bg-accent font-semibold text-accent-fg'
         : 'text-muted hover:bg-hover hover:text-ink'}"
@@ -428,17 +428,17 @@
 </div>
 
 {#if errorMsg}
-  <div class="mb-3 rounded-lg border border-danger bg-elevated px-3 py-2.5 text-[13px] text-danger">
+  <div class="mb-4 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger">
     {errorMsg}
   </div>
 {/if}
 
 {#if loading && entries.length === 0}
-  <div class="rounded-lg border border-border bg-elevated px-5 py-11 text-center text-muted">
+  <div class="rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
     Loading entries…
   </div>
 {:else if entries.length === 0}
-  <div class="rounded-lg border border-border bg-elevated px-5 py-11 text-center text-muted">
+  <div class="rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
     {#if watchlists.length === 0}
       <p class="mb-3">No watchlists configured yet.</p>
       <a href="/watchlists" class="btn btn-primary">Add your first RSS watchlist</a>
@@ -465,7 +465,7 @@
     {/each}
   </div>
 
-  <div class="mt-3.5 flex items-center justify-between text-[13px] text-muted">
+  <div class="mt-4 flex items-center justify-between text-sm text-muted">
     <span>Showing {entries.length} of {totalMatching} entries</span>
     <div class="flex items-center gap-2">
       {#if hasPrev}
