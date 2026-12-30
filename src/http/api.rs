@@ -17,8 +17,9 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use crate::config::ReconcileMode;
 use crate::dispatch::{DispatchReceipt, TargetSummary};
 use crate::domain::{
-    BulkMarkReadInput, EntriesQuery, Entry, EntryCounts, EntryListPage, EntrySortOrder, ParsedFeed,
-    PollInterval, UpdateEntryInput, UpdateWatchlistInput, Watchlist, WatchlistSpec,
+    BulkMarkReadInput, EntriesQuery, Entry, EntryCounts, EntryListPage, EntryScope, EntrySortOrder,
+    EntryView, NonEmptyString, ParsedFeed, PollInterval, UpdateEntryInput, UpdateWatchlistInput,
+    Watchlist, WatchlistSpec,
 };
 use crate::error::{AppError, AppResult};
 use crate::ingest::{CancelStream, PollEvent};
@@ -33,6 +34,10 @@ fn v1_router() -> Router<AppService> {
         .route("/status", get(status))
         .route("/events", get(events_stream))
         .route("/tags", get(list_tags))
+        .route("/tags/{tag}/entries", get(list_tag_unread_entries))
+        .route("/tags/{tag}/entries/all", get(list_tag_all_entries))
+        .route("/tags/{tag}/entries/starred", get(list_tag_starred_entries))
+        .route("/tags/{tag}/entries/mark-read", post(bulk_mark_tag_read))
         .route("/targets", get(list_targets))
         .route("/watchlists", get(list_watchlists).post(create_watchlist))
         .route("/watchlists/preview", post(preview_watchlist))
@@ -44,7 +49,25 @@ fn v1_router() -> Router<AppService> {
                 .delete(delete_watchlist),
         )
         .route("/watchlists/{id}/refresh", post(refresh_watchlist))
-        .route("/entries", get(list_entries))
+        .route(
+            "/watchlists/{id}/entries",
+            get(list_watchlist_unread_entries),
+        )
+        .route(
+            "/watchlists/{id}/entries/all",
+            get(list_watchlist_all_entries),
+        )
+        .route(
+            "/watchlists/{id}/entries/starred",
+            get(list_watchlist_starred_entries),
+        )
+        .route(
+            "/watchlists/{id}/entries/mark-read",
+            post(bulk_mark_watchlist_read),
+        )
+        .route("/entries", get(list_unread_entries))
+        .route("/entries/all", get(list_all_entries))
+        .route("/entries/starred", get(list_starred_entries))
         .route("/entries/mark-read", post(bulk_mark_read))
         .route("/entries/{id}", get(get_entry).patch(update_entry))
         .route("/entries/{id}/dispatch", post(dispatch_entry))
@@ -241,13 +264,115 @@ async fn refresh_all_watchlists(State(svc): State<AppService>) -> AppResult<Json
     Ok(Json(RefreshResponse { queued }))
 }
 
-async fn list_entries(
+async fn list_scoped_entries(
+    svc: &AppService,
+    view: EntryView,
+    watchlist_id: Option<i64>,
+    tag: Option<NonEmptyString>,
+    query: EntriesQuery,
+) -> AppResult<Json<EntryListPage>> {
+    if let Some(id) = watchlist_id {
+        let _ = svc.get_watchlist(id).await?;
+    }
+    let default_sort = svc.config().ui.default_sort;
+    let page = svc
+        .list_entries(&query.into_filter(view, watchlist_id, tag, default_sort))
+        .await?;
+    Ok(Json(page))
+}
+
+async fn list_unread_entries(
     State(svc): State<AppService>,
     Query(query): Query<EntriesQuery>,
 ) -> AppResult<Json<EntryListPage>> {
-    let default_sort = svc.config().ui.default_sort;
-    let page = svc.list_entries(&query.into_filter(default_sort)).await?;
-    Ok(Json(page))
+    list_scoped_entries(&svc, EntryView::Unread, None, None, query).await
+}
+
+async fn list_all_entries(
+    State(svc): State<AppService>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(&svc, EntryView::All, None, None, query).await
+}
+
+async fn list_starred_entries(
+    State(svc): State<AppService>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(&svc, EntryView::Starred, None, None, query).await
+}
+
+async fn list_watchlist_unread_entries(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(&svc, EntryView::Unread, Some(id), None, query).await
+}
+
+async fn list_watchlist_all_entries(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(&svc, EntryView::All, Some(id), None, query).await
+}
+
+async fn list_watchlist_starred_entries(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(&svc, EntryView::Starred, Some(id), None, query).await
+}
+
+fn parse_tag_param(tag: String) -> AppResult<NonEmptyString> {
+    NonEmptyString::try_from(tag).map_err(|err| AppError::Validation(err.to_string()))
+}
+
+async fn list_tag_unread_entries(
+    State(svc): State<AppService>,
+    Path(tag): Path<String>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(
+        &svc,
+        EntryView::Unread,
+        None,
+        Some(parse_tag_param(tag)?),
+        query,
+    )
+    .await
+}
+
+async fn list_tag_all_entries(
+    State(svc): State<AppService>,
+    Path(tag): Path<String>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(
+        &svc,
+        EntryView::All,
+        None,
+        Some(parse_tag_param(tag)?),
+        query,
+    )
+    .await
+}
+
+async fn list_tag_starred_entries(
+    State(svc): State<AppService>,
+    Path(tag): Path<String>,
+    Query(query): Query<EntriesQuery>,
+) -> AppResult<Json<EntryListPage>> {
+    list_scoped_entries(
+        &svc,
+        EntryView::Starred,
+        None,
+        Some(parse_tag_param(tag)?),
+        query,
+    )
+    .await
 }
 
 async fn get_entry(State(svc): State<AppService>, Path(id): Path<i64>) -> AppResult<Json<Entry>> {
@@ -269,17 +394,63 @@ async fn update_entry(
     respond_with_counts(&svc, EntryPayload { entry }).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BulkMarkReadRequest {
+    entry_ids: Option<Vec<i64>>,
+    #[serde(default, alias = "q")]
+    query: Option<NonEmptyString>,
+    before_id: Option<i64>,
+}
+
 #[derive(Serialize)]
 struct MarkedReadPayload {
     marked_read: u64,
 }
 
+async fn bulk_mark_scoped_read(
+    svc: &AppService,
+    watchlist_id: Option<i64>,
+    tag: Option<NonEmptyString>,
+    req: BulkMarkReadRequest,
+) -> AppResult<Json<WithCounts<MarkedReadPayload>>> {
+    if let Some(id) = watchlist_id {
+        let _ = svc.get_watchlist(id).await?;
+    }
+    let input = BulkMarkReadInput {
+        entry_ids: req.entry_ids,
+        scope: EntryScope {
+            watchlist_id,
+            tag,
+            q: req.query,
+        },
+        before_id: req.before_id,
+    };
+    let marked_read = svc.bulk_mark_read(&input).await?;
+    respond_with_counts(svc, MarkedReadPayload { marked_read }).await
+}
+
 async fn bulk_mark_read(
     State(svc): State<AppService>,
-    AppJson(input): AppJson<BulkMarkReadInput>,
+    AppJson(req): AppJson<BulkMarkReadRequest>,
 ) -> AppResult<Json<WithCounts<MarkedReadPayload>>> {
-    let marked_read = svc.bulk_mark_read(&input).await?;
-    respond_with_counts(&svc, MarkedReadPayload { marked_read }).await
+    bulk_mark_scoped_read(&svc, None, None, req).await
+}
+
+async fn bulk_mark_watchlist_read(
+    State(svc): State<AppService>,
+    Path(id): Path<i64>,
+    AppJson(req): AppJson<BulkMarkReadRequest>,
+) -> AppResult<Json<WithCounts<MarkedReadPayload>>> {
+    bulk_mark_scoped_read(&svc, Some(id), None, req).await
+}
+
+async fn bulk_mark_tag_read(
+    State(svc): State<AppService>,
+    Path(tag): Path<String>,
+    AppJson(req): AppJson<BulkMarkReadRequest>,
+) -> AppResult<Json<WithCounts<MarkedReadPayload>>> {
+    bulk_mark_scoped_read(&svc, None, Some(parse_tag_param(tag)?), req).await
 }
 
 async fn list_targets(State(svc): State<AppService>) -> Json<Vec<TargetSummary>> {

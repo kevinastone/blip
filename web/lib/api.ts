@@ -111,17 +111,27 @@ export const api = {
     }),
 
   listEntries: (query: EntriesQuery) => {
+    let path = '/api/v1'
+    if (query.watchlist_id !== null) {
+      path += `/watchlists/${query.watchlist_id}/entries`
+    } else if (query.tag) {
+      path += `/tags/${encodeURIComponent(query.tag)}/entries`
+    } else {
+      path += '/entries'
+    }
+
+    if (query.starred) {
+      path += '/starred'
+    } else if (query.status === 'all') {
+      path += '/all'
+    }
+
     const params = new URLSearchParams()
-    params.set('status', query.status)
-    if (query.starred) params.set('starred', 'true')
-    if (query.watchlist_id !== null)
-      params.set('watchlist_id', String(query.watchlist_id))
-    if (query.tag) params.set('tag', query.tag)
     if (query.q) params.set('q', query.q)
     if (query.sort) params.set('sort', query.sort)
     params.set('limit', String(query.limit))
     params.set('offset', String(query.offset))
-    return request<EntryListPage>(`/api/v1/entries?${params.toString()}`)
+    return request<EntryListPage>(`${path}?${params.toString()}`)
   },
 
   getEntry: (id: number) => request<Entry>(`/api/v1/entries/${id}`),
@@ -147,9 +157,17 @@ export const api = {
     tag?: string
     query?: string
     before_id?: number
-  }) =>
-    request<MarkReadResponse>('/api/v1/entries/mark-read', {
+  }) => {
+    const { watchlist_id, tag, ...body } = payload
+    const path =
+      watchlist_id !== undefined
+        ? `/api/v1/watchlists/${watchlist_id}/entries/mark-read`
+        : tag
+          ? `/api/v1/tags/${encodeURIComponent(tag)}/entries/mark-read`
+          : '/api/v1/entries/mark-read'
+    return request<MarkReadResponse>(path, {
       method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+      body: JSON.stringify(body),
+    })
+  },
 }

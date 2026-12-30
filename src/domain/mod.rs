@@ -250,24 +250,6 @@ pub struct EntryScope {
     pub q: Option<NonEmptyString>,
 }
 
-impl EntryScope {
-    pub fn is_filtered(&self) -> bool {
-        self.watchlist_id.is_some() || self.tag.is_some() || self.q.is_some()
-    }
-
-    pub fn append_query_pairs(&self, ser: &mut url::form_urlencoded::Serializer<'_, String>) {
-        if let Some(wl_id) = self.watchlist_id {
-            ser.append_pair("watchlist_id", &wl_id.to_string());
-        }
-        if let Some(ref tag) = self.tag {
-            ser.append_pair("tag", tag);
-        }
-        if let Some(ref q) = self.q {
-            ser.append_pair("q", q);
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pagination {
     pub limit: u64,
@@ -330,6 +312,14 @@ impl PageInfo {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EntryView {
+    #[default]
+    Unread,
+    All,
+    Starred,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct EntryFilter {
     pub status: EntryStatusFilter,
@@ -339,58 +329,10 @@ pub struct EntryFilter {
     pub page: Pagination,
 }
 
-impl EntryFilter {
-    pub fn has_active_filters(&self, default_sort: EntrySortOrder) -> bool {
-        self.scope.is_filtered() || self.starred_only || self.sort != default_sort
-    }
-
-    pub fn to_status_url(
-        &self,
-        target_status: EntryStatusFilter,
-        default_sort: EntrySortOrder,
-    ) -> String {
-        let mut ser = url::form_urlencoded::Serializer::new(String::new());
-        ser.append_pair("status", target_status.as_str());
-        if self.starred_only {
-            ser.append_pair("starred", "true");
-        }
-        self.scope.append_query_pairs(&mut ser);
-        if self.sort != default_sort {
-            ser.append_pair("sort", self.sort.as_str());
-        }
-        format!("/?{}", ser.finish())
-    }
-
-    pub fn to_page_url(&self, offset: u64) -> String {
-        let mut ser = url::form_urlencoded::Serializer::new(String::new());
-        ser.append_pair("status", self.status.as_str());
-        if self.starred_only {
-            ser.append_pair("starred", "true");
-        }
-        self.scope.append_query_pairs(&mut ser);
-        ser.append_pair("sort", self.sort.as_str());
-        ser.append_pair("limit", &self.page.limit.to_string());
-        ser.append_pair("offset", &offset.to_string());
-        format!("/?{}", ser.finish())
-    }
-}
-
-/// Shared lenient URL query-parameter parser for both `GET /api/v1/entries` and `GET /`.
+/// View/search/pagination query parameters for entry listing endpoints.
 #[serde_as]
 #[derive(Debug, Default, Deserialize)]
 pub struct EntriesQuery {
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
-    pub status: Option<NonEmptyString>,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnError<Option<PickFirst<(_, DisplayFromStr)>>>")]
-    pub starred: Option<bool>,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnError<Option<PickFirst<(_, DisplayFromStr)>>>")]
-    pub watchlist_id: Option<i64>,
-    #[serde(default)]
-    #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
-    pub tag: Option<NonEmptyString>,
     #[serde(default, alias = "query")]
     #[serde_as(deserialize_as = "DefaultOnError<Option<_>>")]
     pub q: Option<NonEmptyString>,
@@ -406,19 +348,24 @@ pub struct EntriesQuery {
 }
 
 impl EntriesQuery {
-    pub fn into_filter(self, default_sort: EntrySortOrder) -> EntryFilter {
-        let starred_only = self.starred.unwrap_or(false);
-        let status = if starred_only && self.status.is_none() {
-            EntryStatusFilter::All
-        } else {
-            EntryStatusFilter::from_param(self.status.as_deref())
+    pub fn into_filter(
+        self,
+        view: EntryView,
+        watchlist_id: Option<i64>,
+        tag: Option<NonEmptyString>,
+        default_sort: EntrySortOrder,
+    ) -> EntryFilter {
+        let (status, starred_only) = match view {
+            EntryView::Unread => (EntryStatusFilter::Unread, false),
+            EntryView::All => (EntryStatusFilter::All, false),
+            EntryView::Starred => (EntryStatusFilter::All, true),
         };
         EntryFilter {
             status,
             starred_only,
             scope: EntryScope {
-                watchlist_id: self.watchlist_id,
-                tag: self.tag,
+                watchlist_id,
+                tag,
                 q: self.q,
             },
             sort: EntrySortOrder::from_param(self.sort.as_deref(), default_sort),

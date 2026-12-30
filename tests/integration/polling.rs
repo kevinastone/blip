@@ -140,7 +140,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v1/entries?status=unread&sort=newest")
+                .uri("/api/v1/entries?sort=newest")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -158,7 +158,7 @@ async fn run_end_to_end_for_database(db_url: &str) {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v1/entries?status=unread&sort=oldest")
+                .uri("/api/v1/entries?sort=oldest")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -171,6 +171,63 @@ async fn run_end_to_end_for_database(db_url: &str) {
     let oldest_first_title = oldest_json["entries"][0]["title"].as_str().unwrap();
     assert_ne!(newest_first_title, oldest_first_title);
     assert_eq!(oldest_first_title, "Ubuntu.26.04.LTS.Desktop.amd64.ISO");
+
+    // Verify scoped watchlist and tag entry endpoints (+ 404 on missing watchlist)
+    let wl_entries_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/watchlists/{wl_id}/entries"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wl_entries_resp.status(), StatusCode::OK);
+    let wl_entries_json: serde_json::Value = serde_json::from_slice(
+        &wl_entries_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(wl_entries_json["pagination"]["total_matching"], 2);
+
+    let missing_wl_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/watchlists/99999/entries")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_wl_resp.status(), StatusCode::NOT_FOUND);
+
+    let tag_entries_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/tags/isos/entries/all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tag_entries_resp.status(), StatusCode::OK);
+    let tag_entries_json: serde_json::Value = serde_json::from_slice(
+        &tag_entries_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(tag_entries_json["pagination"]["total_matching"], 2);
 
     // 4. Mark the older entry as read via PATCH /api/v1/entries/{id}
     let older_id = page.entries[1].id;
@@ -246,14 +303,14 @@ async fn run_end_to_end_for_database(db_url: &str) {
     assert!(detail_json["entry_url"].is_string());
     assert!(detail_json["infohash"].is_string());
 
-    // 7. Bulk mark remaining unread entry read
+    // 7. Bulk mark remaining unread entry read via scoped watchlist endpoint
     let resp = app
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/entries/mark-read")
+                .uri(format!("/api/v1/watchlists/{wl_id}/entries/mark-read"))
                 .header("content-type", "application/json")
-                .body(Body::from(format!(r#"{{"watchlist_id":{wl_id}}}"#)))
+                .body(Body::from("{}"))
                 .unwrap(),
         )
         .await

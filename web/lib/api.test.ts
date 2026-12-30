@@ -6,8 +6,8 @@ describe('api client', () => {
     vi.restoreAllMocks()
   })
 
-  it('serializes listEntries query parameters cleanly', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+  it('routes listEntries to resource/sub-resource paths and keeps q/sort/limit/offset in query params', async () => {
+    const emptyPage = () =>
       new Response(
         JSON.stringify({
           entries: [],
@@ -15,25 +15,87 @@ describe('api client', () => {
           counts: { unread: 0, starred: 0, total: 0 },
         }),
         { status: 200 },
-      ),
-    )
+      )
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => emptyPage())
 
     await api.listEntries({
       status: 'unread',
       starred: true,
       watchlist_id: 2,
-      tag: 'linux',
+      tag: '',
       q: 'nixos',
       sort: 'oldest',
       limit: 50,
       offset: 100,
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const [url] = fetchMock.mock.calls[0]
-    expect(url).toBe(
-      '/api/v1/entries?status=unread&starred=true&watchlist_id=2&tag=linux&q=nixos&sort=oldest&limit=50&offset=100',
+    await api.listEntries({
+      status: 'all',
+      starred: false,
+      watchlist_id: null,
+      tag: 'movies',
+      q: '',
+      sort: null,
+      limit: 100,
+      offset: 0,
+    })
+
+    await api.listEntries({
+      status: 'unread',
+      starred: false,
+      watchlist_id: null,
+      tag: '',
+      q: '',
+      sort: null,
+      limit: 100,
+      offset: 0,
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/v1/watchlists/2/entries/starred?q=nixos&sort=oldest&limit=50&offset=100',
     )
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/v1/tags/movies/entries/all?limit=100&offset=0',
+    )
+    expect(fetchMock.mock.calls[2][0]).toBe(
+      '/api/v1/entries?limit=100&offset=0',
+    )
+  })
+
+  it('routes bulkMarkRead to scoped watchlist/tag endpoints without scope fields in body', async () => {
+    const ok = () =>
+      new Response(
+        JSON.stringify({
+          marked_read: 1,
+          counts: { unread: 0, starred: 0, total: 1 },
+        }),
+        { status: 200 },
+      )
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => ok())
+
+    await api.bulkMarkRead({ watchlist_id: 4, before_id: 25, query: 'iso' })
+    await api.bulkMarkRead({ tag: 'movies', before_id: 10 })
+    await api.bulkMarkRead({ before_id: 5 })
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/v1/watchlists/4/entries/mark-read',
+    )
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      query: 'iso',
+      before_id: 25,
+    })
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/v1/tags/movies/entries/mark-read',
+    )
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      before_id: 10,
+    })
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/entries/mark-read')
   })
 
   it('returns undefined for 204 No Content responses', async () => {
