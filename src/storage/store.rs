@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::prelude::Expr;
-use sea_orm::sea_query::{Func, Query};
+use sea_orm::sea_query::{Func, LikeExpr, Query};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, Condition, ConnectOptions, ConnectionTrait,
     Database, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, DerivePartialModel,
@@ -983,13 +983,24 @@ fn add_common_entry_predicates(cond: Condition, scope: &EntryScope) -> Condition
         entries::Column::WatchlistId.in_subquery(subq)
     }))
     .add_option(scope.q.as_ref().map(|q| {
-        let pattern = format!("%{}%", q.to_lowercase());
+        let pattern = format!("%{}%", escape_like_pattern(&q.to_lowercase()));
         Expr::expr(Func::lower(Expr::col((
             entries::Entity,
             entries::Column::Title,
         ))))
-        .like(pattern)
+        .like(LikeExpr::new(pattern).escape('\\'))
     }))
+}
+
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
@@ -1021,5 +1032,18 @@ fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
         discovered_at: e.discovered_at,
         is_read: e.is_read,
         is_starred: e.is_starred,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_like_pattern;
+
+    #[test]
+    fn escape_like_pattern_escapes_wildcards_and_backslash() {
+        assert_eq!(escape_like_pattern("ubuntu 26.04"), "ubuntu 26.04");
+        assert_eq!(escape_like_pattern("100%"), r"100\%");
+        assert_eq!(escape_like_pattern("foo_bar"), r"foo\_bar");
+        assert_eq!(escape_like_pattern(r"a\b%c_d"), r"a\\b\%c\_d");
     }
 }
