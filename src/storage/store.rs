@@ -14,9 +14,9 @@ use super::entities::{entries, seen_guids, watchlists};
 use super::migrator::Migrator;
 use crate::config::{DatabaseConfig, ReconcileMode};
 use crate::domain::{
-    BulkMarkReadInput, CacheValidators, DueWatchlist, Entry, EntryContent, EntryCounts,
-    EntryFilter, EntryListPage, EntryScope, EntrySortOrder, EntryStatusFilter, HttpUrl,
-    NonEmptyString, PageInfo, PayloadKind, PayloadUrl, PollInterval, PollOutcome, PollRecord,
+    BulkMarkReadInput, CacheValidators, Entry, EntryContent, EntryCounts, EntryFilter,
+    EntryListPage, EntryScope, EntrySortOrder, EntryStatusFilter, HttpUrl, NonEmptyString,
+    PageInfo, PayloadKind, PayloadUrl, PollInterval, PollOutcome, PollRecord, PollableWatchlist,
     ReconcileReport, SecretFeedUrl, UpdateEntryInput, UpdateWatchlistInput, Watchlist,
     WatchlistCounts, WatchlistPollState, WatchlistRef, WatchlistSpec, clean_opt_str,
 };
@@ -324,40 +324,61 @@ impl Store {
         Ok(res.rows_affected > 0)
     }
 
+    pub async fn list_enabled_watchlist_ids(&self) -> AppResult<Vec<i64>> {
+        let ids = watchlists::Entity::find()
+            .select_only()
+            .column(watchlists::Column::Id)
+            .filter(watchlists::Column::Enabled.eq(true))
+            .order_by_asc(watchlists::Column::NextPollAt)
+            .into_tuple::<i64>()
+            .all(&self.db)
+            .await?;
+        Ok(ids)
+    }
+
+    pub async fn get_pollable_watchlist(&self, id: i64) -> AppResult<Option<PollableWatchlist>> {
+        let row = watchlists::Entity::find_by_id(id)
+            .filter(watchlists::Column::Enabled.eq(true))
+            .one(&self.db)
+            .await?;
+        Ok(row.map(|m| self.model_to_pollable_watchlist(m)))
+    }
+
     pub async fn list_due_watchlists(
         &self,
         now: DateTime<Utc>,
-        limit: u64,
-    ) -> AppResult<Vec<DueWatchlist>> {
+    ) -> AppResult<Vec<PollableWatchlist>> {
         let rows = watchlists::Entity::find()
             .filter(watchlists::Column::Enabled.eq(true))
             .filter(watchlists::Column::NextPollAt.lte(now))
             .order_by_asc(watchlists::Column::NextPollAt)
-            .limit(limit)
             .all(&self.db)
             .await?;
 
         Ok(rows
             .into_iter()
-            .map(|m| {
-                let effective_poll_interval = m
-                    .poll_interval_secs
-                    .map(PollInterval::from_secs_clamped)
-                    .unwrap_or(self.default_poll_interval);
-
-                DueWatchlist {
-                    id: m.id,
-                    title: m.title,
-                    url: SecretFeedUrl::from_stored(m.url),
-                    effective_poll_interval,
-                    cache: CacheValidators {
-                        etag: m.etag,
-                        last_modified: m.last_modified,
-                    },
-                    consecutive_failures: m.consecutive_failures,
-                }
-            })
+            .map(|m| self.model_to_pollable_watchlist(m))
             .collect())
+    }
+
+    fn model_to_pollable_watchlist(&self, m: watchlists::Model) -> PollableWatchlist {
+        let effective_poll_interval = m
+            .poll_interval_secs
+            .map(PollInterval::from_secs_clamped)
+            .unwrap_or(self.default_poll_interval);
+
+        PollableWatchlist {
+            id: m.id,
+            title: m.title,
+            url: SecretFeedUrl::from_stored(m.url),
+            effective_poll_interval,
+            next_poll_at: m.next_poll_at,
+            cache: CacheValidators {
+                etag: m.etag,
+                last_modified: m.last_modified,
+            },
+            consecutive_failures: m.consecutive_failures,
+        }
     }
 
     pub async fn schedule_immediate_poll(&self, id: Option<i64>) -> AppResult<u64> {

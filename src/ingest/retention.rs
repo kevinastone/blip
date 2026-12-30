@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use tokio_util::sync::CancellationToken;
-
 use super::worker::{PeriodicTask, WorkerSet};
 use crate::config::RetentionConfig;
 use crate::metrics::MetricsRegistry;
@@ -27,7 +25,7 @@ impl RetentionWorker {
             return;
         }
         let interval = Duration::from_secs(self.cfg.sweep_interval_secs.into_inner());
-        workers.periodic("retention", interval).spawn(self);
+        workers.spawn_periodic("retention", interval, self);
     }
 
     pub async fn sweep_once(&self) {
@@ -53,7 +51,7 @@ impl RetentionWorker {
 }
 
 impl PeriodicTask for RetentionWorker {
-    async fn run_tick(&mut self, _cancel: &CancellationToken) {
+    async fn run_tick(&mut self) {
         self.sweep_once().await;
     }
 }

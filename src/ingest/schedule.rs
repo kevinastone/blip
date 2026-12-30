@@ -3,10 +3,10 @@ use rand::RngExt;
 
 use super::fetcher::{FetchError, FetchResult};
 use crate::config::PollingConfig;
-use crate::domain::{DueWatchlist, PollOutcome, PollRecord};
+use crate::domain::{PollOutcome, PollRecord, PollableWatchlist};
 
 pub(super) fn build_poll_record(
-    wl: &DueWatchlist,
+    wl: &PollableWatchlist,
     cfg: &PollingConfig,
     polled_at: DateTime<Utc>,
     result: Result<FetchResult, FetchError>,

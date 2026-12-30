@@ -23,7 +23,6 @@ database:
 polling:
   enabled: true
   default_interval_secs: 1800
-  tick_secs: 15
   concurrency: 4
   jitter_ratio: 0.10
   max_backoff_secs: 21600

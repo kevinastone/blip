@@ -57,11 +57,9 @@ async fn main() -> anyhow::Result<()> {
         config.polling.clone(),
         metrics.clone(),
     )
-    .spawn(&workers);
+    .spawn(&workers)
+    .await?;
     RetentionWorker::new(store.clone(), config.retention.clone(), metrics.clone()).spawn(&workers);
-
-    // Trigger an immediate initial check for any due watchlists on startup
-    poller.trigger_now();
 
     let drain_timeout =
         Duration::from_secs(config.http.timeout_secs.into_inner().saturating_add(5));

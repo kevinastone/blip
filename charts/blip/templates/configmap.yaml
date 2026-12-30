@@ -15,7 +15,6 @@ data:
     polling:
       enabled: {{ .Values.config.polling.enabled }}
       default_interval_secs: {{ .Values.config.polling.defaultIntervalSecs }}
-      tick_secs: {{ .Values.config.polling.tickSecs }}
       concurrency: {{ .Values.config.polling.concurrency }}
       jitter_ratio: {{ .Values.config.polling.jitterRatio }}
       max_backoff_secs: {{ .Values.config.polling.maxBackoffSecs }}

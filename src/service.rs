@@ -98,9 +98,7 @@ impl AppService {
         self.ensure_mutable_watchlists()?;
 
         let wl = self.store.create_watchlist(spec, false).await?;
-        if wl.enabled {
-            self.poller.trigger_now();
-        }
+        self.poller.sync_watchlist(wl.id, wl.enabled);
         Ok(wl)
     }
 
@@ -122,9 +120,7 @@ impl AppService {
         }
 
         let updated = self.store.update_watchlist(id, input).await?;
-        if updated.enabled {
-            self.poller.trigger_now();
-        }
+        self.poller.sync_watchlist(updated.id, updated.enabled);
         Ok(updated)
     }
 
@@ -142,19 +138,22 @@ impl AppService {
         if !self.store.delete_watchlist(id).await? {
             return Err(AppError::NotFound(format!("watchlist {id} not found")));
         }
+        self.poller.stop_watchlist(id);
         Ok(())
     }
 
     pub async fn refresh_watchlist(&self, id: i64) -> AppResult<()> {
-        let _ = self.get_watchlist(id).await?;
+        let wl = self.get_watchlist(id).await?;
         self.store.schedule_immediate_poll(Some(id)).await?;
-        self.poller.trigger_now();
+        if wl.enabled {
+            self.poller.wake_watchlist(id);
+        }
         Ok(())
     }
 
     pub async fn refresh_all_watchlists(&self) -> AppResult<u64> {
         let affected = self.store.schedule_immediate_poll(None).await?;
-        self.poller.trigger_now();
+        self.poller.wake_all();
         Ok(affected)
     }
 

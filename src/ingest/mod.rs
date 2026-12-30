@@ -10,4 +10,4 @@ pub use fetcher::{FeedFetcher, FetchError, FetchResult};
 pub use poller::{PollEvent, Poller, PollerHandle};
 pub use retention::RetentionWorker;
 pub(crate) use worker::CancelStream;
-pub use worker::{PeriodicBuilder, PeriodicTask, WorkerSet};
+pub use worker::{PeriodicTask, WorkerSet};

@@ -19,24 +19,6 @@ pub use targets::{
 };
 
 #[nutype(
-    validate(greater_or_equal = 1),
-    default = 15,
-    derive(
-        Debug,
-        Clone,
-        Copy,
-        PartialEq,
-        Eq,
-        Default,
-        Display,
-        Into,
-        Serialize,
-        Deserialize
-    )
-)]
-pub struct TickSecs(u64);
-
-#[nutype(
     validate(greater_or_equal = 1, less_or_equal = 64),
     default = 4,
     derive(
@@ -218,7 +200,6 @@ pub enum LogFormat {
 pub struct PollingConfig {
     pub enabled: bool,
     pub default_interval_secs: PollInterval,
-    pub tick_secs: TickSecs,
     pub concurrency: PollConcurrency,
     pub jitter_ratio: JitterRatio,
     pub max_backoff_secs: MaxBackoffSecs,
@@ -229,7 +210,6 @@ impl Default for PollingConfig {
         Self {
             enabled: true,
             default_interval_secs: PollInterval::default(),
-            tick_secs: TickSecs::default(),
             concurrency: PollConcurrency::default(),
             jitter_ratio: JitterRatio::default(),
             max_backoff_secs: MaxBackoffSecs::default(),
