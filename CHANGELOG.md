@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/kevinastone/blip/compare/v0.2.2...v0.3.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** use path-based entry endpoints for watchlists, tags, and views
+
+### Features
+
+* **api:** use path-based entry endpoints for watchlists, tags, and views ([449512d](https://github.com/kevinastone/blip/commit/449512deb2caa1d9a893d571d494dcaad2260c32))
+
+
+### Bug Fixes
+
+* **http:** prevent SSE /api/v1/events timeouts behind Envoy Gateway ([ff31358](https://github.com/kevinastone/blip/commit/ff31358231ec5c09d823712f45b0c2ff908af593))
+* **web:** match select dropdown height to toolbar inputs and buttons ([359287d](https://github.com/kevinastone/blip/commit/359287d20af6394fa457e63c9c26fb2f0d622dad))
+* **web:** use path-based routes for watchlists, tags, and entry views ([80d8d22](https://github.com/kevinastone/blip/commit/80d8d22ddab7cfaccc1e1601ed1956cc70eebf1e))
+
 ## [0.2.2](https://github.com/kevinastone/blip/compare/v0.2.1...v0.2.2) (2026-12-29)
 
 
