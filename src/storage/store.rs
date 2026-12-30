@@ -6,8 +6,8 @@ use sea_orm::sea_query::{Func, Query};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, Condition, ConnectOptions, ConnectionTrait,
     Database, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, DerivePartialModel,
-    EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    Set, Statement, TransactionTrait, Unchanged, Value,
+    EntityTrait, ExprTrait, FromQueryResult, Order, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Set, Statement, TransactionTrait, Unchanged, Value,
 };
 use sea_orm_migration::MigratorTrait;
 
@@ -385,15 +385,14 @@ impl Store {
     }
 
     pub async fn schedule_immediate_poll(&self, id: Option<i64>) -> AppResult<u64> {
-        let now = Utc::now();
-        let mut q = watchlists::Entity::update_many()
-            .col_expr(watchlists::Column::NextPollAt, Expr::value(now));
-        if let Some(wl_id) = id {
-            q = q.filter(watchlists::Column::Id.eq(wl_id));
-        } else {
-            q = q.filter(watchlists::Column::Enabled.eq(true));
-        }
-        let res = q.exec(&self.db).await?;
+        let res = watchlists::Entity::update_many()
+            .col_expr(watchlists::Column::NextPollAt, Expr::value(Utc::now()))
+            .filter(match id {
+                Some(wl_id) => watchlists::Column::Id.eq(wl_id),
+                None => watchlists::Column::Enabled.eq(true),
+            })
+            .exec(&self.db)
+            .await?;
         Ok(res.rows_affected)
     }
 
@@ -464,29 +463,17 @@ impl Store {
 
     pub async fn list_entries(&self, filter: &EntryFilter) -> AppResult<EntryListPage> {
         let cond = entry_filter_condition(filter);
+        let total_matching = entries::Entity::find()
+            .filter(cond.clone())
+            .count(&self.db)
+            .await?;
 
-        let base_query = entries::Entity::find()
+        let (sort_col, dir) = filter.sort.order_spec();
+        let rows = entries::Entity::find()
             .find_also_related(watchlists::Entity)
-            .filter(cond.clone());
-
-        let total_matching = entries::Entity::find().filter(cond).count(&self.db).await?;
-
-        let ordered_query = match filter.sort {
-            EntrySortOrder::Newest => base_query
-                .order_by_desc(entries::Column::SortAt)
-                .order_by_desc(entries::Column::Id),
-            EntrySortOrder::Oldest => base_query
-                .order_by_asc(entries::Column::SortAt)
-                .order_by_asc(entries::Column::Id),
-            EntrySortOrder::DiscoveredNewest => base_query
-                .order_by_desc(entries::Column::DiscoveredAt)
-                .order_by_desc(entries::Column::Id),
-            EntrySortOrder::DiscoveredOldest => base_query
-                .order_by_asc(entries::Column::DiscoveredAt)
-                .order_by_asc(entries::Column::Id),
-        };
-
-        let rows = ordered_query
+            .filter(cond)
+            .order_by(sort_col, dir.clone())
+            .order_by(entries::Column::Id, dir)
             .limit(filter.page.limit)
             .offset(filter.page.offset)
             .all(&self.db)
@@ -536,18 +523,22 @@ impl Store {
     }
 
     pub async fn bulk_mark_read(&self, input: &BulkMarkReadInput) -> AppResult<u64> {
-        let mut cond = Condition::all().add(entries::Column::IsRead.eq(false));
+        if input.entry_ids.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(0);
+        }
 
-        if let Some(ref ids) = input.entry_ids {
-            if ids.is_empty() {
-                return Ok(0);
-            }
-            cond = cond.add(entries::Column::Id.is_in(ids.clone()));
-        }
-        cond = add_common_entry_predicates(cond, &input.scope);
-        if let Some(before_id) = input.before_id {
-            cond = cond.add(entries::Column::Id.lte(before_id));
-        }
+        let cond = add_common_entry_predicates(
+            Condition::all()
+                .add(entries::Column::IsRead.eq(false))
+                .add_option(
+                    input
+                        .entry_ids
+                        .as_ref()
+                        .map(|ids| entries::Column::Id.is_in(ids.clone())),
+                )
+                .add_option(input.before_id.map(|id| entries::Column::Id.lte(id))),
+            &input.scope,
+        );
 
         let res = entries::Entity::update_many()
             .col_expr(entries::Column::IsRead, Expr::value(true))
@@ -660,17 +651,14 @@ impl Store {
         &self,
         watchlist_id: Option<i64>,
     ) -> Result<HashMap<i64, WatchlistCounts>, DbErr> {
-        let mut query = entries::Entity::find()
+        let aggs: Vec<WatchlistCountAgg> = entries::Entity::find()
             .select_only()
             .column(entries::Column::WatchlistId)
             .column_as(entries::Column::Id.count(), "total_count")
-            .column_as(Expr::cust(UNREAD_COUNT_SQL), "unread_count");
-
-        if let Some(id) = watchlist_id {
-            query = query.filter(entries::Column::WatchlistId.eq(id));
-        }
-
-        let aggs: Vec<WatchlistCountAgg> = query
+            .column_as(Expr::cust(UNREAD_COUNT_SQL), "unread_count")
+            .apply_if(watchlist_id, |q, id| {
+                q.filter(entries::Column::WatchlistId.eq(id))
+            })
             .group_by(entries::Column::WatchlistId)
             .into_model::<WatchlistCountAgg>()
             .all(&self.db)
@@ -950,28 +938,40 @@ fn new_watchlist_active_model(
     }
 }
 
-fn entry_filter_condition(filter: &EntryFilter) -> Condition {
-    let mut cond = Condition::all();
-    match filter.status {
-        EntryStatusFilter::Unread => {
-            cond = cond.add(entries::Column::IsRead.eq(false));
+impl EntrySortOrder {
+    fn order_spec(self) -> (entries::Column, Order) {
+        match self {
+            Self::Newest => (entries::Column::SortAt, Order::Desc),
+            Self::Oldest => (entries::Column::SortAt, Order::Asc),
+            Self::DiscoveredNewest => (entries::Column::DiscoveredAt, Order::Desc),
+            Self::DiscoveredOldest => (entries::Column::DiscoveredAt, Order::Asc),
         }
-        EntryStatusFilter::Read => {
-            cond = cond.add(entries::Column::IsRead.eq(true));
-        }
-        EntryStatusFilter::All => {}
     }
-    if filter.starred_only {
-        cond = cond.add(entries::Column::IsStarred.eq(true));
-    }
-    add_common_entry_predicates(cond, &filter.scope)
 }
 
-fn add_common_entry_predicates(mut cond: Condition, scope: &EntryScope) -> Condition {
-    if let Some(wl_id) = scope.watchlist_id {
-        cond = cond.add(entries::Column::WatchlistId.eq(wl_id));
-    }
-    if let Some(ref tag) = scope.tag {
+fn entry_filter_condition(filter: &EntryFilter) -> Condition {
+    let status_expr = match filter.status {
+        EntryStatusFilter::Unread => Some(entries::Column::IsRead.eq(false)),
+        EntryStatusFilter::Read => Some(entries::Column::IsRead.eq(true)),
+        EntryStatusFilter::All => None,
+    };
+    add_common_entry_predicates(
+        Condition::all().add_option(status_expr).add_option(
+            filter
+                .starred_only
+                .then(|| entries::Column::IsStarred.eq(true)),
+        ),
+        &filter.scope,
+    )
+}
+
+fn add_common_entry_predicates(cond: Condition, scope: &EntryScope) -> Condition {
+    cond.add_option(
+        scope
+            .watchlist_id
+            .map(|id| entries::Column::WatchlistId.eq(id)),
+    )
+    .add_option(scope.tag.as_ref().map(|tag| {
         let subq = Query::select()
             .column(watchlists::Column::Id)
             .from(watchlists::Entity)
@@ -980,19 +980,16 @@ fn add_common_entry_predicates(mut cond: Condition, scope: &EntryScope) -> Condi
                 tag.as_str(),
             ))
             .to_owned();
-        cond = cond.add(entries::Column::WatchlistId.in_subquery(subq));
-    }
-    if let Some(ref q) = scope.q {
+        entries::Column::WatchlistId.in_subquery(subq)
+    }))
+    .add_option(scope.q.as_ref().map(|q| {
         let pattern = format!("%{}%", q.to_lowercase());
-        cond = cond.add(
-            Expr::expr(Func::lower(Expr::col((
-                entries::Entity,
-                entries::Column::Title,
-            ))))
-            .like(pattern),
-        );
-    }
-    cond
+        Expr::expr(Func::lower(Expr::col((
+            entries::Entity,
+            entries::Column::Title,
+        ))))
+        .like(pattern)
+    }))
 }
 
 fn map_entry(e: entries::Model, wl: &watchlists::Model) -> Entry {
