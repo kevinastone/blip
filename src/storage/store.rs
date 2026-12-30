@@ -58,6 +58,7 @@ struct GlobalEntryCountsAgg {
 struct ExistingEntryDiffRow {
     id: i64,
     guid: String,
+    title: String,
     entry_url: Option<String>,
     seeders: Option<i32>,
     peers: Option<i32>,
@@ -579,6 +580,7 @@ impl Store {
                         .select_only()
                         .column(entries::Column::Id)
                         .column(entries::Column::Guid)
+                        .column(entries::Column::Title)
                         .column(entries::Column::EntryUrl)
                         .column(entries::Column::Seeders)
                         .column(entries::Column::Peers)
@@ -599,6 +601,7 @@ impl Store {
                         continue;
                     };
 
+                    let next_title = (item.title != existing.title).then_some(item.title);
                     let next_seeders = item.seeders.filter(|&s| Some(s) != existing.seeders);
                     let next_peers = item.peers.filter(|&p| Some(p) != existing.peers);
                     let backfill_entry_url = if existing.entry_url.is_none() {
@@ -621,7 +624,8 @@ impl Store {
                             )
                         });
 
-                    if next_seeders.is_none()
+                    if next_title.is_none()
+                        && next_seeders.is_none()
                         && next_peers.is_none()
                         && backfill_entry_url.is_none()
                         && next_summary.is_none()
@@ -631,6 +635,9 @@ impl Store {
 
                     let mut upd =
                         entries::Entity::update_many().filter(entries::Column::Id.eq(existing.id));
+                    if let Some(title) = next_title {
+                        upd = upd.col_expr(entries::Column::Title, Expr::value(title));
+                    }
                     if let Some(s) = next_seeders {
                         upd = upd.col_expr(entries::Column::Seeders, Expr::value(Some(s)));
                     }

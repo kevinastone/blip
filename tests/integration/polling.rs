@@ -418,8 +418,9 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
         .await
         .unwrap();
 
-    // Re-poll same GUID now with entry_url populated
+    // Re-poll same GUID now with entry_url populated and updated title
     let mut updated_item = initial;
+    updated_item.title = "Ubuntu 24.04 \u{2019}s Release".to_string();
     updated_item.entry_url = HttpUrl::parse("https://rss.knaben.org//3000000");
     let inserted_again = store
         .record_poll_outcome(
@@ -441,6 +442,7 @@ async fn entry_url_backfill_on_repoll_preserves_read_state() {
     assert_eq!(inserted_again, 0);
 
     let refreshed = store.get_entry(entry_id).await.unwrap().unwrap();
+    assert_eq!(refreshed.title, "Ubuntu 24.04 \u{2019}s Release");
     assert_eq!(
         refreshed.entry_url.as_ref().map(HttpUrl::as_str),
         Some("https://rss.knaben.org//3000000")
