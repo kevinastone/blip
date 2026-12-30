@@ -7,7 +7,7 @@ COPY mise.toml package.json ./
 RUN mise trust && mise install node pnpm
 
 COPY pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 
 COPY vite.config.ts tsconfig.json ./
 COPY web ./web
