@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/kevinastone/blip/compare/v0.3.0...v0.3.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **parser:** decode HTML5 entities in titles and descriptions ([c86b3b3](https://github.com/kevinastone/blip/commit/c86b3b3aa1614b95b2c807f85606830a26fff9b9))
+* **storage:** refresh changed entry titles on repoll ([9c6c0a2](https://github.com/kevinastone/blip/commit/9c6c0a2d2011645c39f243c3a1b6743dbc5a76c2))
+
 ## [0.3.0](https://github.com/kevinastone/blip/compare/v0.2.2...v0.3.0) (2026-12-30)
 
 
