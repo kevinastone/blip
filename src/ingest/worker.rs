@@ -1,101 +1,14 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 use tokio_util::task::TaskTracker;
 
-/// A unit of periodic work executed on each timer tick (or explicit wake notification) until
-/// graceful cancellation is signaled.
+/// A unit of periodic work executed on each timer interval until graceful cancellation is signaled.
 pub trait PeriodicTask: Send + 'static {
-    fn run_tick(&mut self, cancel: &CancellationToken) -> impl Future<Output = ()> + Send;
-}
-
-pub struct PeriodicBuilder<'a> {
-    workers: &'a WorkerSet,
-    name: &'static str,
-    interval: Duration,
-    wake: Option<Arc<Notify>>,
-    immediate_first_tick: bool,
-}
-
-impl<'a> PeriodicBuilder<'a> {
-    /// Wakes the worker out-of-band whenever `wake.notify_one()` is called, in addition to the
-    /// periodic timer interval.
-    pub fn wake_on(mut self, wake: Arc<Notify>) -> Self {
-        self.wake = Some(wake);
-        self
-    }
-
-    /// Runs an immediate tick on startup before waiting for the first `interval` to elapse.
-    pub fn immediate_first_tick(mut self) -> Self {
-        self.immediate_first_tick = true;
-        self
-    }
-
-    pub fn spawn<T: PeriodicTask>(self, task: T) {
-        let cancel = self.workers.cancel.clone();
-        let name = self.name;
-        let interval = self.interval;
-        let wake = self.wake;
-        let immediate_first_tick = self.immediate_first_tick;
-
-        self.workers.tracker.spawn(run_periodic_loop(
-            name,
-            interval,
-            wake,
-            immediate_first_tick,
-            cancel,
-            task,
-        ));
-    }
-}
-
-async fn run_periodic_loop<T: PeriodicTask>(
-    name: &'static str,
-    interval: Duration,
-    wake: Option<Arc<Notify>>,
-    immediate_first_tick: bool,
-    cancel: CancellationToken,
-    mut task: T,
-) {
-    let mut ticker = tokio::time::interval(interval);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    if !immediate_first_tick {
-        ticker.tick().await;
-    }
-
-    loop {
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => {
-                tracing::info!(worker = name, "stopping background worker");
-                break;
-            }
-            _ = ticker.tick() => {}
-            () = notified_or_pending(wake.as_deref()) => {}
-        }
-
-        task.run_tick(&cancel).await;
-
-        if cancel.is_cancelled() {
-            tracing::info!(
-                worker = name,
-                "stopping background worker after draining tick"
-            );
-            break;
-        }
-    }
-}
-
-async fn notified_or_pending(wake: Option<&Notify>) {
-    match wake {
-        Some(notify) => notify.notified().await,
-        None => std::future::pending().await,
-    }
+    fn run_tick(&mut self) -> impl Future<Output = ()> + Send;
 }
 
 /// Tracks spawned background workers tied to a shared [`CancellationToken`].
@@ -113,19 +26,37 @@ impl WorkerSet {
         }
     }
 
-    /// Configures and spawns a periodic background worker tracked by this [`TaskTracker`].
-    ///
-    /// By default, the worker waits one `interval` before running its first timer tick (unless
-    /// woken earlier via [`PeriodicBuilder::wake_on`] or opted into
-    /// [`PeriodicBuilder::immediate_first_tick`]).
-    pub fn periodic(&self, name: &'static str, interval: Duration) -> PeriodicBuilder<'_> {
-        PeriodicBuilder {
-            workers: self,
-            name,
-            interval,
-            wake: None,
-            immediate_first_tick: false,
-        }
+    pub fn child_token(&self) -> CancellationToken {
+        self.cancel.child_token()
+    }
+
+    /// Spawns a tracked background task on this set's [`TaskTracker`].
+    pub fn spawn<F>(&self, future: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.tracker.spawn(future);
+    }
+
+    /// Spawns a periodic background worker that executes `task.run_tick()` every `interval`
+    /// (waiting one full interval before the first tick) until cancelled.
+    pub fn spawn_periodic(
+        &self,
+        name: &'static str,
+        interval: Duration,
+        mut task: impl PeriodicTask,
+    ) {
+        let cancel = self.cancel.clone();
+        self.tracker.spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker.tick().await;
+
+            while cancel.run_until_cancelled(ticker.tick()).await.is_some() {
+                task.run_tick().await;
+            }
+            tracing::info!(worker = name, "stopped background worker");
+        });
     }
 
     /// Waits for the shared [`CancellationToken`] to fire, closes the [`TaskTracker`], and waits
@@ -179,6 +110,7 @@ impl tokio_stream::Stream for CancelStream {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -188,55 +120,24 @@ mod tests {
     }
 
     impl PeriodicTask for CounterTask {
-        async fn run_tick(&mut self, _cancel: &CancellationToken) {
+        async fn run_tick(&mut self) {
             self.ticks.fetch_add(1, Ordering::SeqCst);
         }
     }
 
     #[tokio::test]
-    async fn periodic_worker_runs_on_wake_and_drains_on_cancel() {
-        let ticks = Arc::new(AtomicUsize::new(0));
-        let wake = Arc::new(Notify::new());
-        let shutdown = CancellationToken::new();
-        let workers = WorkerSet::new(shutdown.clone());
-
-        workers
-            .periodic("test-counter", Duration::from_secs(3600))
-            .wake_on(Arc::clone(&wake))
-            .spawn(CounterTask {
-                ticks: Arc::clone(&ticks),
-            });
-
-        // No immediate first tick by default.
-        tokio::task::yield_now().await;
-        assert_eq!(ticks.load(Ordering::SeqCst), 0);
-
-        wake.notify_one();
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while ticks.load(Ordering::SeqCst) < 1 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("worker should run on wake notification");
-
-        shutdown.cancel();
-        workers.wait(Duration::from_secs(1)).await;
-        assert_eq!(ticks.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn periodic_worker_supports_immediate_first_tick() {
+    async fn periodic_worker_ticks_on_interval_and_drains_on_cancel() {
         let ticks = Arc::new(AtomicUsize::new(0));
         let shutdown = CancellationToken::new();
         let workers = WorkerSet::new(shutdown.clone());
 
-        workers
-            .periodic("test-immediate", Duration::from_secs(3600))
-            .immediate_first_tick()
-            .spawn(CounterTask {
+        workers.spawn_periodic(
+            "test-counter",
+            Duration::from_millis(15),
+            CounterTask {
                 ticks: Arc::clone(&ticks),
-            });
+            },
+        );
 
         tokio::time::timeout(Duration::from_secs(1), async {
             while ticks.load(Ordering::SeqCst) < 1 {
@@ -244,7 +145,7 @@ mod tests {
             }
         })
         .await
-        .expect("worker should run immediate first tick");
+        .expect("periodic worker should execute after interval");
 
         shutdown.cancel();
         workers.wait(Duration::from_secs(1)).await;

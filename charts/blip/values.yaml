@@ -18,7 +18,6 @@ config:
   polling:
     enabled: true
     defaultIntervalSecs: 1800
-    tickSecs: 15
     concurrency: 4
     jitterRatio: 0.10
     maxBackoffSecs: 21600

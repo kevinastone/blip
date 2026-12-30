@@ -436,12 +436,13 @@ async fn poller_and_retention_workers_drain_in_flight_poll_on_graceful_shutdown(
 
     let shutdown = CancellationToken::new();
     let workers = WorkerSet::new(shutdown.clone());
-    let handle =
-        Poller::new(store.clone(), fetcher, cfg.polling.clone(), metrics.clone()).spawn(&workers);
+    let _handle = Poller::new(store.clone(), fetcher, cfg.polling.clone(), metrics.clone())
+        .spawn(&workers)
+        .await
+        .unwrap();
     RetentionWorker::new(store.clone(), cfg.retention.clone(), metrics).spawn(&workers);
 
-    handle.trigger_now();
-    // Allow the spawned poller to start the slow HTTP fetch before cancelling shutdown.
+    // Allow the spawned per-watchlist task to start the slow HTTP fetch before cancelling shutdown.
     tokio::time::sleep(Duration::from_millis(25)).await;
 
     shutdown.cancel();
@@ -450,5 +451,89 @@ async fn poller_and_retention_workers_drain_in_flight_poll_on_graceful_shutdown(
     // The in-flight poll finished persisting its 2 entries cleanly before workers.wait returned.
     let counts = store.entry_counts().await.unwrap();
     assert_eq!(counts.total, 2);
+    store.close().await;
+}
+
+#[tokio::test]
+async fn supervisor_spawns_wakes_and_stops_per_watchlist_tasks_on_crud() {
+    use blip::ingest::WorkerSet;
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/dynamic.xml"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(SAMPLE_TORZNAB_XML, "application/rss+xml"),
+        )
+        .mount(&mock_server)
+        .await;
+
+    let mut cfg = AppConfig::default();
+    cfg.database.url = "sqlite::memory:".to_string();
+    cfg.polling.enabled = true;
+
+    let store = Store::connect_and_migrate(&cfg.database, cfg.polling.default_interval_secs)
+        .await
+        .unwrap();
+    let fetcher = FeedFetcher::new(&cfg.http).unwrap();
+    let dispatcher = Dispatcher::new(&cfg.http, Vec::new()).unwrap();
+    let metrics = MetricsRegistry::new();
+
+    let shutdown = CancellationToken::new();
+    let workers = WorkerSet::new(shutdown.clone());
+    // Start supervisor with zero watchlists.
+    let poller_handle = Poller::new(
+        store.clone(),
+        fetcher.clone(),
+        cfg.polling.clone(),
+        metrics.clone(),
+    )
+    .spawn(&workers)
+    .await
+    .unwrap();
+    let mut events = poller_handle.subscribe();
+
+    let svc = AppService::new(
+        store.clone(),
+        fetcher,
+        dispatcher,
+        poller_handle,
+        metrics,
+        Arc::new(cfg),
+    );
+
+    // Dynamically creating a watchlist spawns its dedicated task and polls it immediately.
+    let created = svc
+        .create_watchlist(WatchlistSpec {
+            url: SecretFeedUrl::parse(&format!("{}/dynamic.xml", mock_server.uri())).unwrap(),
+            title: Some("Dynamic Feed".parse().unwrap()),
+            tag: None,
+            poll_interval_secs: None,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+
+    let ev = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("timed out waiting for dynamic watchlist poll event")
+        .unwrap();
+    assert_eq!(ev.polled, 1);
+    assert_eq!(store.entry_counts().await.unwrap().total, 2);
+
+    // Manual refresh wakes just this watchlist task and emits another poll event.
+    svc.refresh_watchlist(created.id).await.unwrap();
+    let ev2 = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("timed out waiting for refreshed poll event")
+        .unwrap();
+    assert_eq!(ev2.polled, 1);
+
+    // Deleting the watchlist cancels its task cleanly.
+    svc.delete_watchlist(created.id).await.unwrap();
+
+    shutdown.cancel();
+    workers.wait(Duration::from_secs(2)).await;
     store.close().await;
 }

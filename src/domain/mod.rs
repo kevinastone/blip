@@ -84,16 +84,27 @@ pub struct Watchlist {
     pub counts: WatchlistCounts,
 }
 
-/// Lightweight projection of an enabled watchlist due for polling, carrying HTTP cache validators
-/// without fabricating dummy entry counts.
+/// Lightweight projection of an enabled watchlist for polling, carrying schedule state and
+/// HTTP cache validators without fabricating dummy entry counts.
 #[derive(Debug, Clone)]
-pub struct DueWatchlist {
+pub struct PollableWatchlist {
     pub id: i64,
     pub title: String,
     pub url: SecretFeedUrl,
     pub effective_poll_interval: PollInterval,
+    pub next_poll_at: DateTime<Utc>,
     pub cache: CacheValidators,
     pub consecutive_failures: i32,
+}
+
+impl PollableWatchlist {
+    /// Returns the remaining wait duration if `next_poll_at` is in the future, or `None` if due.
+    pub fn delay_until_due(&self, now: DateTime<Utc>) -> Option<std::time::Duration> {
+        (self.next_poll_at - now)
+            .to_std()
+            .ok()
+            .filter(|d| !d.is_zero())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
