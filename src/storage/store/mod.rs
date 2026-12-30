@@ -9,8 +9,8 @@ use chrono::{DateTime, Utc};
 use sea_orm::prelude::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DbBackend, DbErr, EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
+    DbBackend, DbErr, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Select, Set, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 
@@ -25,7 +25,8 @@ use crate::domain::{
 use crate::error::{AppError, AppResult};
 
 use self::mapping::{
-    map_entry, map_pollable_watchlist, map_watchlist, new_watchlist_active_model, set_if_changed,
+    EntryCountAgg, WatchlistCountAgg, map_entry, map_pollable_watchlist, map_watchlist,
+    new_watchlist_active_model, set_if_changed,
 };
 
 #[derive(Clone)]
@@ -38,20 +39,6 @@ pub struct Store {
 pub struct PruneReport {
     pub entries_pruned: u64,
     pub tombstones_pruned: u64,
-}
-
-#[derive(Debug, FromQueryResult)]
-struct WatchlistCountAgg {
-    watchlist_id: i64,
-    total_count: i64,
-    unread_count: i64,
-}
-
-#[derive(Debug, FromQueryResult)]
-struct GlobalEntryCountsAgg {
-    total: i64,
-    unread: i64,
-    starred: i64,
 }
 
 impl Store {
@@ -455,31 +442,12 @@ impl Store {
     }
 
     pub async fn entry_counts(&self) -> AppResult<EntryCounts> {
-        let agg = entries::Entity::find()
-            .select_only()
-            .column_as(entries::Column::Id.count(), "total")
-            .column_as(
-                Expr::expr(Expr::case(entries::Column::IsRead.eq(false), 1)).count(),
-                "unread",
-            )
-            .column_as(
-                Expr::expr(Expr::case(entries::Column::IsStarred.eq(true), 1)).count(),
-                "starred",
-            )
-            .into_model::<GlobalEntryCountsAgg>()
+        Ok(entry_counts_select()
+            .into_model::<EntryCountAgg>()
             .one(&self.db)
             .await?
-            .unwrap_or(GlobalEntryCountsAgg {
-                total: 0,
-                unread: 0,
-                starred: 0,
-            });
-
-        Ok(EntryCounts {
-            unread: u64::try_from(agg.unread).unwrap_or(0),
-            starred: u64::try_from(agg.starred).unwrap_or(0),
-            total: u64::try_from(agg.total).unwrap_or(0),
-        })
+            .unwrap_or_default()
+            .into())
     }
 
     /// Per-watchlist window retention:
@@ -496,33 +464,31 @@ impl Store {
         &self,
         watchlist_id: Option<i64>,
     ) -> Result<HashMap<i64, WatchlistCounts>, DbErr> {
-        let aggs: Vec<WatchlistCountAgg> = entries::Entity::find()
-            .select_only()
+        Ok(entry_counts_select()
             .column(entries::Column::WatchlistId)
-            .column_as(entries::Column::Id.count(), "total_count")
-            .column_as(
-                Expr::expr(Expr::case(entries::Column::IsRead.eq(false), 1)).count(),
-                "unread_count",
-            )
             .apply_if(watchlist_id, |q, id| {
                 q.filter(entries::Column::WatchlistId.eq(id))
             })
             .group_by(entries::Column::WatchlistId)
             .into_model::<WatchlistCountAgg>()
             .all(&self.db)
-            .await?;
-
-        Ok(aggs
+            .await?
             .into_iter()
-            .map(|a| {
-                (
-                    a.watchlist_id,
-                    WatchlistCounts {
-                        unread: u64::try_from(a.unread_count).unwrap_or(0),
-                        total: u64::try_from(a.total_count).unwrap_or(0),
-                    },
-                )
-            })
+            .map(WatchlistCountAgg::into_pair)
             .collect())
     }
+}
+
+fn entry_counts_select() -> Select<entries::Entity> {
+    entries::Entity::find()
+        .select_only()
+        .column_as(entries::Column::Id.count(), "total")
+        .column_as(
+            Expr::expr(Expr::case(entries::Column::IsRead.eq(false), 1)).count(),
+            "unread",
+        )
+        .column_as(
+            Expr::expr(Expr::case(entries::Column::IsStarred.eq(true), 1)).count(),
+            "starred",
+        )
 }

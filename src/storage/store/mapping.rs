@@ -1,12 +1,52 @@
 use chrono::{DateTime, Utc};
-use sea_orm::{ActiveValue, Set, Value};
+use sea_orm::{ActiveValue, FromQueryResult, Set, Value};
 
 use crate::domain::{
-    CacheValidators, Entry, EntryContent, HttpUrl, PayloadKind, PayloadUrl, PollInterval,
-    PollableWatchlist, SecretFeedUrl, Watchlist, WatchlistCounts, WatchlistPollState, WatchlistRef,
-    WatchlistSpec,
+    CacheValidators, Entry, EntryContent, EntryCounts, HttpUrl, PayloadKind, PayloadUrl,
+    PollInterval, PollableWatchlist, SecretFeedUrl, Watchlist, WatchlistCounts, WatchlistPollState,
+    WatchlistRef, WatchlistSpec,
 };
 use crate::storage::entities::{entries, watchlists};
+
+#[derive(Debug, Default, FromQueryResult)]
+pub(super) struct EntryCountAgg {
+    total: i64,
+    unread: i64,
+    starred: i64,
+}
+
+impl From<EntryCountAgg> for EntryCounts {
+    fn from(agg: EntryCountAgg) -> Self {
+        Self {
+            unread: non_negative_u64(agg.unread),
+            starred: non_negative_u64(agg.starred),
+            total: non_negative_u64(agg.total),
+        }
+    }
+}
+
+#[derive(Debug, FromQueryResult)]
+pub(super) struct WatchlistCountAgg {
+    watchlist_id: i64,
+    total: i64,
+    unread: i64,
+}
+
+impl WatchlistCountAgg {
+    pub(super) fn into_pair(self) -> (i64, WatchlistCounts) {
+        (
+            self.watchlist_id,
+            WatchlistCounts {
+                unread: non_negative_u64(self.unread),
+                total: non_negative_u64(self.total),
+            },
+        )
+    }
+}
+
+fn non_negative_u64(n: i64) -> u64 {
+    u64::try_from(n).unwrap_or(0)
+}
 
 pub(super) fn set_if_changed<V: PartialEq + Into<Value>>(
     field: &mut ActiveValue<V>,
