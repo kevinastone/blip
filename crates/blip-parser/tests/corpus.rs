@@ -374,6 +374,92 @@ fn decodes_xml_entities_char_refs_nbsp_and_mixed_cdata() {
     );
 }
 
+#[test]
+fn decodes_html5_entities_in_titles_and_descriptions() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0">
+          <channel>
+            <title>Bob&rsquo;s &amp; Alice&amp;rsquo;s Feed</title>
+            <item>
+              <title>Don&rsquo;t Stop &mdash; &ldquo;Part 1&rdquo; &hellip;</title>
+              <guid>html5-1</guid>
+              <description>It&rsquo;s plain text &amp; doesn&amp;rsquo;t have tags.</description>
+            </item>
+            <item>
+              <title><![CDATA[CDATA: It&rsquo;s &#8217; &#x2019; &amp; R&D &unknown;]]></title>
+              <guid>html5-2</guid>
+              <description><![CDATA[It&rsquo;s CDATA plain text &mdash; &copy; 2026]]></description>
+            </item>
+            <item>
+              <title>Double-escaped HTML in CDATA</title>
+              <guid>html5-3</guid>
+              <description><![CDATA[&lt;p&gt;Safe &rsquo;text&rsquo;&lt;/p&gt;&lt;script&gt;alert(1)&lt;/script&gt;]]></description>
+            </item>
+            <item>
+              <title>HTML with entities</title>
+              <guid>html5-4</guid>
+              <description><![CDATA[<p>It&rsquo;s &lt;script&gt;safe&lt;/script&gt;</p>]]></description>
+            </item>
+          </channel>
+        </rss>"#;
+
+    let feed = parse_feed_bytes(xml).expect("valid RSS feed");
+    assert_eq!(
+        feed.title.as_deref(),
+        Some("Bob\u{2019}s & Alice\u{2019}s Feed")
+    );
+    assert_eq!(feed.entries.len(), 4);
+
+    assert_eq!(
+        feed.entries[0].title,
+        "Don\u{2019}t Stop \u{2014} \u{201C}Part 1\u{201D} \u{2026}"
+    );
+    assert_eq!(
+        feed.entries[0]
+            .summary
+            .as_ref()
+            .map(|s| (s.kind_str(), s.as_str())),
+        Some((
+            "plaintext",
+            "It\u{2019}s plain text & doesn\u{2019}t have tags."
+        ))
+    );
+
+    assert_eq!(
+        feed.entries[1].title,
+        "CDATA: It\u{2019}s \u{2019} \u{2019} & R&D &unknown;"
+    );
+    assert_eq!(
+        feed.entries[1]
+            .summary
+            .as_ref()
+            .map(|s| (s.kind_str(), s.as_str())),
+        Some((
+            "plaintext",
+            "It\u{2019}s CDATA plain text \u{2014} \u{00A9} 2026"
+        ))
+    );
+
+    assert_eq!(
+        feed.entries[2]
+            .summary
+            .as_ref()
+            .map(|s| (s.kind_str(), s.as_str())),
+        Some(("html", "<p>Safe \u{2019}text\u{2019}</p>"))
+    );
+
+    assert_eq!(
+        feed.entries[3]
+            .summary
+            .as_ref()
+            .map(|s| (s.kind_str(), s.as_str())),
+        Some((
+            "html",
+            "<p>It\u{2019}s &lt;script&gt;safe&lt;/script&gt;</p>"
+        ))
+    );
+}
+
 #[rstest]
 #[case::empty_rss_with_self_closing_item(
     b"<rss version=\"2.0\"><channel><title>Empty</title><item /></channel></rss>",

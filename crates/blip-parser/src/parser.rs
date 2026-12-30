@@ -1,7 +1,8 @@
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
-use quick_xml::escape::resolve_xml_entity;
+use quick_xml::escape::{resolve_html5_entity, resolve_xml_entity};
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use thiserror::Error;
@@ -202,7 +203,11 @@ impl FeedXmlParser {
                 if let Some((_, ref mut item)) = self.current_item {
                     commit_item_text(item, tag, val);
                 } else if tag == "title" && self.feed_title.is_none() {
-                    self.feed_title = Some(val.to_string());
+                    let decoded = decode_html_entities(val);
+                    let decoded = decoded.trim();
+                    if !decoded.is_empty() {
+                        self.feed_title = Some(decoded.to_string());
+                    }
                 }
             }
             self.capture_depth = None;
@@ -283,6 +288,9 @@ impl RawItem {
         let title = self
             .title
             .as_deref()
+            .map(decode_html_entities)
+            .as_deref()
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("(untitled release)")
             .to_string();
@@ -568,15 +576,71 @@ fn parse_link_attrs(e: &BytesStart<'_>, force_enclosure: bool) -> Option<RawLink
 fn decode_general_ref(r: &BytesRef<'_>, out: &mut String) {
     if let Ok(Some(ch)) = r.resolve_char_ref() {
         out.push(ch);
-    } else if let Some(s) = resolve_xml_entity(r.as_ref()) {
+    } else if let Some(s) =
+        resolve_xml_entity(r.as_ref()).or_else(|| resolve_html5_entity(r.as_ref()))
+    {
         out.push_str(s);
-    } else if r.as_ref() == "nbsp" {
-        out.push('\u{00A0}');
     } else {
         out.push('&');
         out.push_str(r.as_ref());
         out.push(';');
     }
+}
+
+/// Decodes HTML5 named entities and numeric character references in plain-text strings
+/// (e.g. CDATA or double-escaped XML text), leaving bare `&` and unknown `&foo;` untouched.
+fn decode_html_entities(input: &str) -> Cow<'_, str> {
+    const MAX_ENTITY_LEN: usize = 32;
+
+    if !input.contains('&') {
+        return Cow::Borrowed(input);
+    }
+
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx + 1..];
+
+        if let Some(semi_idx) = after_amp
+            .as_bytes()
+            .iter()
+            .take(MAX_ENTITY_LEN + 1)
+            .position(|&b| b == b';')
+        {
+            let candidate = &after_amp[..semi_idx];
+            if let Some(decoded) = resolve_entity_ref(candidate) {
+                out.push_str(&decoded);
+                rest = &after_amp[semi_idx + 1..];
+                continue;
+            }
+        }
+
+        out.push('&');
+        rest = after_amp;
+    }
+
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+fn resolve_entity_ref(entity: &str) -> Option<Cow<'static, str>> {
+    if let Some(num) = entity.strip_prefix('#') {
+        let code = if let Some(hex) = num.strip_prefix('x').or_else(|| num.strip_prefix('X')) {
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            num.parse::<u32>().ok()?
+        };
+        if code == 0 {
+            return None;
+        }
+        return char::from_u32(code).map(|c| Cow::Owned(c.to_string()));
+    }
+
+    resolve_xml_entity(entity)
+        .or_else(|| resolve_html5_entity(entity))
+        .map(Cow::Borrowed)
 }
 
 fn parse_summary(raw: &str) -> Option<Summary> {
@@ -588,7 +652,16 @@ fn parse_summary(raw: &str) -> Option<Summary> {
         SanitizedHtml::from_raw(trimmed).map(Summary::Html)
     } else {
         let bounded = truncate_utf8(trimmed, SanitizedHtml::DEFAULT_MAX_INPUT_BYTES);
-        Some(Summary::PlainText(bounded.to_string()))
+        let decoded = decode_html_entities(bounded);
+        let decoded = decoded.trim();
+        if decoded.is_empty() {
+            return None;
+        }
+        if decoded.contains('<') {
+            SanitizedHtml::from_raw(decoded).map(Summary::Html)
+        } else {
+            Some(Summary::PlainText(decoded.to_string()))
+        }
     }
 }
 
