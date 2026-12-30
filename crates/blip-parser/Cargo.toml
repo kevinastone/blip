@@ -1,6 +1,6 @@
 [package]
 name = "blip-parser"
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 description = "Streaming XML feed parser for RSS 1.0/2.0, Atom 1.0, Torznab, Newznab, and Knaben feeds"
 license.workspace = true
