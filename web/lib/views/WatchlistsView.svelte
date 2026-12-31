@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../api'
+  import CopyLinkButton from '../components/CopyLinkButton.svelte'
   import {
-    copyToClipboard,
     formatDefaultInterval,
     formatRelativeTime,
     formatSize,
@@ -35,7 +35,6 @@
   let previewLoading = $state(false)
   let previewError = $state<string | null>(null)
   let previewData = $state<ParsedFeed | null>(null)
-  let copiedPreviewIdx = $state<number | null>(null)
 
   // Row edit / poll states
   let editingId = $state<number | null>(null)
@@ -211,14 +210,6 @@
       }, 2500)
     }
   }
-
-  async function handleCopyPreview(idx: number, url: string) {
-    await copyToClipboard(url)
-    copiedPreviewIdx = idx
-    setTimeout(() => {
-      if (copiedPreviewIdx === idx) copiedPreviewIdx = null
-    }, 1500)
-  }
 </script>
 
 <svelte:head>
@@ -343,7 +334,7 @@
             sample entries:
           </div>
           <div class="overflow-hidden rounded-lg border border-border bg-bg">
-            {#each previewData.entries as item, idx (item.guid)}
+            {#each previewData.entries as item (item.guid)}
               <div
                 class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-3 py-2 last:border-b-0"
               >
@@ -364,15 +355,7 @@
                   </div>
                 </div>
                 {#if item.download_url}
-                  <button
-                    type="button"
-                    class="btn btn-sm {copiedPreviewIdx === idx ? 'btn-ok' : ''}"
-                    onclick={() => {
-                      if (item.download_url) handleCopyPreview(idx, item.download_url)
-                    }}
-                  >
-                    {copiedPreviewIdx === idx ? 'Copied ✓' : 'Copy Link'}
-                  </button>
+                  <CopyLinkButton url={item.download_url} payloadKind={item.payload_kind} />
                 {/if}
               </div>
             {/each}
