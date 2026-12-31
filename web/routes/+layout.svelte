@@ -48,5 +48,21 @@
 />
 
 <main class="mx-auto max-w-7xl px-4 pb-12">
+  {#if shell.loadError}
+    <div
+      class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger"
+      role="alert"
+    >
+      <span>Failed to connect to blip backend: {shell.loadError}</span>
+      <button
+        type="button"
+        class="btn btn-sm"
+        disabled={shell.loading}
+        onclick={() => void shell.load()}
+      >
+        {shell.loading ? 'Retrying…' : 'Retry'}
+      </button>
+    </div>
+  {/if}
   {@render children()}
 </main>
