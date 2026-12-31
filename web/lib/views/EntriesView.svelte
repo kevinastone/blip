@@ -1,24 +1,27 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { api } from '../api'
   import EntryRow, { type DispatchStatus } from '../components/EntryRow.svelte'
+  import EntryViewTabs from '../components/EntryViewTabs.svelte'
   import { copyToClipboard, matchingTargets } from '../format'
-  import { ENTRY_VIEWS, routes } from '../routes'
+  import { routes } from '../routes'
   import type {
     EntriesQuery,
     Entry,
     EntryCounts,
     EntrySortOrder,
     TargetSummary,
-    Watchlist,
   } from '../types'
 
   interface Props {
     query: EntriesQuery
+    title: string
     defaultSort: EntrySortOrder
-    watchlists: Watchlist[]
     targets: TargetSummary[]
-    unreadCount?: number
+    hasWatchlists?: boolean
     refreshToken: number
+    header?: Snippet
+    extraFilters?: Snippet<[EntriesQuery]>
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
     onNavigate?: (href: string) => void
@@ -26,37 +29,17 @@
 
   let {
     query,
+    title,
     defaultSort,
-    watchlists,
     targets,
-    unreadCount = 0,
+    hasWatchlists = true,
     refreshToken,
+    header,
+    extraFilters,
     onCountsChange,
     onWatchlistsRefresh,
     onNavigate,
   }: Props = $props()
-
-  let activeWatchlist = $derived.by(() => {
-    if (query.scope.kind !== 'watchlist') return null
-    const id = query.scope.id
-    return watchlists.find((w) => w.id === id) ?? null
-  })
-
-  let pageTitle = $derived.by(() => {
-    const scopeLabel =
-      query.scope.kind === 'watchlist'
-        ? (activeWatchlist?.title ?? `Watchlist #${query.scope.id}`)
-        : query.scope.kind === 'tag'
-          ? `#${query.scope.tag}`
-          : null
-
-    if (scopeLabel) {
-      if (query.view === 'starred') return `${scopeLabel} · Starred`
-      return query.view === 'unread' ? scopeLabel : `${scopeLabel} · All`
-    }
-    if (query.view === 'starred') return 'Starred Releases'
-    return query.view === 'unread' ? `Unread (${unreadCount})` : 'All Releases'
-  })
 
   let entries = $state<Entry[]>([])
   let totalMatching = $state(0)
@@ -73,16 +56,6 @@
 
   let effectiveSort = $derived<EntrySortOrder>(query.sort ?? defaultSort)
 
-  let tags = $derived(
-    Array.from(
-      new Set(
-        watchlists
-          .map((w) => w.tag)
-          .filter((t): t is string => Boolean(t?.trim())),
-      ),
-    ).sort((a, b) => a.localeCompare(b)),
-  )
-
   let hasActiveFilters = $derived(
     query.q !== '' || effectiveSort !== defaultSort,
   )
@@ -94,13 +67,6 @@
   let hasPrev = $derived(query.offset > 0)
   let hasNext = $derived(query.offset + query.limit < totalMatching)
 
-  let viewLinks = $derived(
-    ENTRY_VIEWS.map((v) => ({
-      ...v,
-      active: query.view === v.id,
-      href: routes.entries({ ...query, view: v.id, offset: 0 }, defaultSort),
-    })),
-  )
   let allUrl = $derived(
     routes.entries({ ...query, view: 'all', offset: 0 }, defaultSort),
   )
@@ -288,63 +254,20 @@
 </script>
 
 <svelte:head>
-  <title>{pageTitle} — blip</title>
+  <title>{title} — blip</title>
 </svelte:head>
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#if query.scope.kind !== 'all'}
-  <div
-    class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-sm"
-  >
-    <div class="flex flex-wrap items-center gap-2">
-      {#if query.scope.kind === 'watchlist'}
-        <a href={routes.watchlists()} class="text-muted hover:text-ink hover:underline">Watchlists</a>
-        <span class="text-dim">/</span>
-        <span class="font-semibold text-ink">
-          {activeWatchlist?.title ?? `Watchlist #${query.scope.id}`}
-        </span>
-        {#if activeWatchlist?.tag}
-          <a
-            href={routes.entries({ scope: { kind: 'tag', tag: activeWatchlist.tag }, view: query.view })}
-            class="badge bg-accent/12 text-accent hover:bg-accent/20"
-          >
-            #{activeWatchlist.tag}
-          </a>
-        {/if}
-      {:else if query.scope.kind === 'tag'}
-        <a href={routes.entries({ view: query.view })} class="text-muted hover:text-ink hover:underline">
-          All watchlists
-        </a>
-        <span class="text-dim">/</span>
-        <span class="badge bg-accent/12 text-accent">#{query.scope.tag}</span>
-      {/if}
-    </div>
-    <a href={routes.entries({ view: 'unread' })} class="text-xs text-muted hover:text-ink hover:underline">
-      View all feeds
-    </a>
-  </div>
-{/if}
+{@render header?.()}
 
 <div
   class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-elevated p-3"
 >
-  <nav
-    class="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
-    aria-label="Entry view filter"
-  >
-    {#each viewLinks as link (link.id)}
-      <a
-        href={link.href}
-        aria-current={link.active ? 'page' : undefined}
-        class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {link.active
-          ? 'bg-accent font-semibold text-accent-fg'
-          : 'text-muted hover:bg-hover hover:text-ink'}"
-      >
-        {link.label}
-      </a>
-    {/each}
-  </nav>
+  <EntryViewTabs
+    activeView={query.view}
+    hrefFor={(view) => routes.entries({ ...query, view, offset: 0 }, defaultSort)}
+  />
 
   <form class="flex flex-1 flex-wrap items-center gap-2" onsubmit={handleSearchSubmit}>
     <input
@@ -355,22 +278,7 @@
       aria-label="Search releases"
     />
 
-    {#if query.scope.kind !== 'watchlist' && tags.length > 0}
-      <select
-        class="input-ctrl"
-        aria-label="Filter by tag"
-        value={query.scope.kind === 'tag' ? query.scope.tag : ''}
-        onchange={(ev) => {
-          const val = ev.currentTarget.value
-          updateQuery({ scope: val ? { kind: 'tag', tag: val } : { kind: 'all' } })
-        }}
-      >
-        <option value="">All tags</option>
-        {#each tags as t (t)}
-          <option value={t}>{t}</option>
-        {/each}
-      </select>
-    {/if}
+    {@render extraFilters?.(query)}
 
     <select
       class="input-ctrl min-w-44"
@@ -414,7 +322,7 @@
   </div>
 {:else if entries.length === 0}
   <div class="rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
-    {#if watchlists.length === 0}
+    {#if !hasWatchlists}
       <p class="mb-3">No watchlists configured yet.</p>
       <a href={routes.watchlists()} class="btn btn-primary">Add your first RSS watchlist</a>
     {:else}

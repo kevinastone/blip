@@ -18,11 +18,55 @@ export interface NavItem {
 export const DEFAULT_ENTRIES_LIMIT = 100
 export const MAX_ENTRIES_LIMIT = 500
 
-export const ENTRY_VIEWS: readonly { id: EntryView; label: string }[] = [
-  { id: 'unread', label: 'Unread' },
-  { id: 'starred', label: 'Starred' },
-  { id: 'all', label: 'All' },
+export interface EntryViewMeta {
+  id: EntryView
+  label: string
+  pageTitle: string
+  scopeTitleSuffix: string | null
+}
+
+export const ENTRY_VIEWS: Record<EntryView, EntryViewMeta> = {
+  unread: {
+    id: 'unread',
+    label: 'Unread',
+    pageTitle: 'Unread',
+    scopeTitleSuffix: null,
+  },
+  starred: {
+    id: 'starred',
+    label: 'Starred',
+    pageTitle: 'Starred Releases',
+    scopeTitleSuffix: 'Starred',
+  },
+  all: {
+    id: 'all',
+    label: 'All',
+    pageTitle: 'All Releases',
+    scopeTitleSuffix: 'All',
+  },
+}
+
+export const ENTRY_VIEW_LIST: readonly EntryViewMeta[] = [
+  ENTRY_VIEWS.unread,
+  ENTRY_VIEWS.starred,
+  ENTRY_VIEWS.all,
 ]
+
+export function globalEntriesTitle(
+  view: EntryView,
+  unreadCount: number,
+): string {
+  const { pageTitle } = ENTRY_VIEWS[view]
+  return view === 'unread' ? `${pageTitle} (${unreadCount})` : pageTitle
+}
+
+export function scopedEntriesTitle(
+  scopeLabel: string,
+  view: EntryView,
+): string {
+  const { scopeTitleSuffix } = ENTRY_VIEWS[view]
+  return scopeTitleSuffix ? `${scopeLabel} · ${scopeTitleSuffix}` : scopeLabel
+}
 
 function parseSort(raw: string | null): EntrySortOrder | null {
   switch (raw?.trim().toLowerCase()) {
