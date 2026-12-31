@@ -211,6 +211,14 @@ export function getNavItems(): readonly NavItem[] {
   ]
 }
 
+export function isEntriesRouteId(routeId: string | null | undefined): boolean {
+  return (
+    routeId === '/[[view=view]]' ||
+    routeId === '/tags/[tag]/[[view=view]]' ||
+    routeId === '/watchlists/[id=id]/[[view=view]]'
+  )
+}
+
 export function activeNavFor(
   routeId: string | null,
   params: { view?: 'all' | 'starred' } = {},

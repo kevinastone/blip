@@ -6,22 +6,38 @@
     type DispatchStatus,
   } from '../components/DispatchButtons.svelte'
   import EntryMeta from '../components/EntryMeta.svelte'
-  import { formatLocalDateTime, matchingTargets, openLabel } from '../format'
+  import {
+    copyToClipboard,
+    formatLocalDateTime,
+    matchingTargets,
+    openLabel,
+  } from '../format'
+  import { isTypingTarget } from '../keyboard'
   import { routes } from '../routes'
   import type { Entry, EntryCounts, TargetSummary } from '../types'
 
   interface Props {
     entryId: number
+    backHref?: string
     targets: TargetSummary[]
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
+    onNavigate?: (href: string) => void
   }
 
-  let { entryId, targets, onCountsChange, onWatchlistsRefresh }: Props = $props()
+  let {
+    entryId,
+    backHref = routes.entries({ view: 'unread' }),
+    targets,
+    onCountsChange,
+    onWatchlistsRefresh,
+    onNavigate,
+  }: Props = $props()
 
   let entry = $state<Entry | null>(null)
   let loading = $state(true)
   let errorMsg = $state<string | null>(null)
+  let actionError = $state<string | null>(null)
   let dispatchStates = $state<Record<string, DispatchStatus>>({})
 
   const dispatchTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -32,11 +48,17 @@
   })
 
   let entryTargets = $derived(entry ? matchingTargets(targets, entry) : [])
+  let backLabel = $derived(
+    backHref === routes.entries({ view: 'unread' })
+      ? '← Back to Unread'
+      : '← Back',
+  )
 
   $effect(() => {
     let cancelled = false
     loading = true
     errorMsg = null
+    actionError = null
     api
       .getEntry(entryId)
       .then((data) => {
@@ -72,17 +94,31 @@
 
   async function handleToggleRead() {
     if (!entry) return
-    const res = await api.updateEntry(entry.id, { is_read: !entry.is_read })
-    entry = res.entry
-    onCountsChange(res.counts)
-    onWatchlistsRefresh()
+    actionError = null
+    try {
+      const res = await api.updateEntry(entry.id, { is_read: !entry.is_read })
+      entry = res.entry
+      onCountsChange(res.counts)
+      onWatchlistsRefresh()
+    } catch (err) {
+      actionError =
+        err instanceof Error ? err.message : 'Failed to update read status'
+    }
   }
 
   async function handleToggleStar() {
     if (!entry) return
-    const res = await api.updateEntry(entry.id, { is_starred: !entry.is_starred })
-    entry = res.entry
-    onCountsChange(res.counts)
+    actionError = null
+    try {
+      const res = await api.updateEntry(entry.id, {
+        is_starred: !entry.is_starred,
+      })
+      entry = res.entry
+      onCountsChange(res.counts)
+    } catch (err) {
+      actionError =
+        err instanceof Error ? err.message : 'Failed to update star status'
+    }
   }
 
   async function handleDispatch(targetId: string) {
@@ -107,11 +143,44 @@
       )
     }
   }
+
+  function handleKeydown(ev: KeyboardEvent) {
+    if (isTypingTarget(ev)) return
+
+    if (ev.key === 'Escape') {
+      ev.preventDefault()
+      onNavigate?.(backHref)
+      return
+    }
+    if (!entry) return
+
+    if (ev.key === 'm') {
+      ev.preventDefault()
+      void handleToggleRead()
+    } else if (ev.key === 's') {
+      ev.preventDefault()
+      void handleToggleStar()
+    } else if (ev.key === 'c' && entry.download_url) {
+      ev.preventDefault()
+      void copyToClipboard(entry.download_url)
+    } else if (ev.key === 'd') {
+      const firstTarget = entryTargets[0]
+      if (firstTarget && dispatchStates[firstTarget.id]?.state !== 'pending') {
+        ev.preventDefault()
+        void handleDispatch(firstTarget.id)
+      }
+    } else if (ev.key === 'v' && entry.entry_url) {
+      ev.preventDefault()
+      window.open(entry.entry_url, '_blank', 'noopener')
+    }
+  }
 </script>
 
 <svelte:head>
   <title>{entry ? `${entry.title} — blip` : 'Entry — blip'}</title>
 </svelte:head>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if loading}
   <div class="mt-4 rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
@@ -120,14 +189,14 @@
 {:else if errorMsg || !entry}
   <div class="mt-4 rounded-lg border border-danger bg-elevated p-4 text-danger">
     <p class="mb-3">{errorMsg ?? 'Entry not found'}</p>
-    <a href={routes.entries({ view: 'unread' })} class="btn btn-sm">← Back to Unread</a>
+    <a href={backHref} class="btn btn-sm">{backLabel}</a>
   </div>
 {:else}
   <div
     class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-elevated p-3"
   >
     <div class="flex flex-wrap items-center gap-2">
-      <a href={routes.entries({ view: 'unread' })} class="btn btn-sm">← Back to Unread</a>
+      <a href={backHref} class="btn btn-sm">{backLabel}</a>
       <a
         href={routes.entries({ scope: { kind: 'watchlist', id: entry.watchlist.id }, view: 'all' })}
         class="btn btn-sm"
@@ -179,6 +248,12 @@
       </button>
     </div>
   </div>
+
+  {#if actionError}
+    <div class="mb-4 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger" role="alert">
+      {actionError}
+    </div>
+  {/if}
 
   <article class="rounded-lg border border-border bg-elevated p-4">
     <h1 class="m-0 wrap-break-word text-lg leading-snug font-semibold text-ink">

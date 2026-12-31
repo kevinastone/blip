@@ -110,4 +110,11 @@ describe('ShellState SSE subscription', () => {
 
     stop()
   })
+
+  it('tracks last visited entries href', () => {
+    const state = new ShellState()
+    expect(state.lastEntriesHref).toBeNull()
+    state.recordEntriesHref('/watchlists/2/starred?q=4k')
+    expect(state.lastEntriesHref).toBe('/watchlists/2/starred?q=4k')
+  })
 })

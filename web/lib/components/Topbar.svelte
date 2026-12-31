@@ -116,6 +116,7 @@
       <span><kbd>c</kbd> Copy download link</span>
       <span><kbd>m</kbd> Toggle read</span>
       <span><kbd>s</kbd> Toggle star</span>
+      <span><kbd>Esc</kbd> Back</span>
       <span><kbd>?</kbd> Hide help</span>
     </div>
   </div>

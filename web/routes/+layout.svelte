@@ -2,8 +2,9 @@
   import { onMount, type Snippet } from 'svelte'
   import Topbar from '#lib/components/Topbar.svelte'
   import { isTypingTarget } from '#lib/keyboard.ts'
-  import { activeNavFor } from '#lib/routes.ts'
+  import { activeNavFor, isEntriesRouteId } from '#lib/routes.ts'
   import { shell } from '#lib/shell.svelte.ts'
+  import { afterNavigate } from '$app/navigation'
   import { page } from '$app/state'
   import '../styles/app.css'
 
@@ -18,6 +19,12 @@
   onMount(() => {
     void shell.load()
     return shell.subscribeToEvents()
+  })
+
+  afterNavigate(({ to }) => {
+    if (to && isEntriesRouteId(to.route.id)) {
+      shell.recordEntriesHref(`${to.url.pathname}${to.url.search}`)
+    }
   })
 
   let activeNav = $derived(activeNavFor(page.route.id, page.params))
