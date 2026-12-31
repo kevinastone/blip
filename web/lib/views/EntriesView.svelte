@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte'
   import { api } from '../api'
-  import type { DispatchStatus } from '../components/DispatchButtons.svelte'
   import EntryRow from '../components/EntryRow.svelte'
   import EntryViewTabs from '../components/EntryViewTabs.svelte'
+  import { DispatchController } from '../dispatch.svelte'
   import { pluralize } from '../format'
   import { entryShortcuts, handleShortcut } from '../keyboard'
   import { routes } from '../routes'
@@ -50,7 +50,9 @@
   let searchInput = $state('')
   let markingRead = $state(false)
   let focusedIdx = $state(-1)
-  let dispatchByEntry = $state<Record<number, Record<string, DispatchStatus>>>({})
+  const dispatcher = new DispatchController()
+
+  onDestroy(() => dispatcher.destroy())
 
   $effect(() => {
     searchInput = query.q
@@ -149,53 +151,13 @@
     }
   }
 
-  const dispatchTimers = new Map<string, ReturnType<typeof setTimeout>>()
-
-  onDestroy(() => {
-    for (const timer of dispatchTimers.values()) clearTimeout(timer)
-    dispatchTimers.clear()
-  })
-
-  function setDispatchStatus(entryId: number, targetId: string, status: DispatchStatus | null) {
-    const key = `${entryId}:${targetId}`
-    const prevTimer = dispatchTimers.get(key)
-    if (prevTimer !== undefined) {
-      clearTimeout(prevTimer)
-      dispatchTimers.delete(key)
-    }
-    const existing = { ...(dispatchByEntry[entryId] ?? {}) }
-    if (status === null) {
-      delete existing[targetId]
-    } else {
-      existing[targetId] = status
-    }
-    dispatchByEntry = { ...dispatchByEntry, [entryId]: existing }
-  }
-
-  function scheduleClearDispatch(entryId: number, targetId: string, delayMs: number) {
-    const key = `${entryId}:${targetId}`
-    const timer = setTimeout(() => {
-      dispatchTimers.delete(key)
-      setDispatchStatus(entryId, targetId, null)
-    }, delayMs)
-    dispatchTimers.set(key, timer)
-  }
-
   async function handleDispatch(entry: Entry, targetId: string) {
-    setDispatchStatus(entry.id, targetId, { state: 'pending' })
-    try {
-      const res = await api.dispatchEntry(entry.id, targetId)
-      entries = entries.map((e) => (e.id === entry.id ? res.entry : e))
-      onCountsChange(res.counts)
-      if (res.receipt.auto_marked_read) {
-        onWatchlistsRefresh()
-      }
-      setDispatchStatus(entry.id, targetId, { state: 'ok', message: res.receipt.message })
-      scheduleClearDispatch(entry.id, targetId, 2500)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Dispatch failed'
-      setDispatchStatus(entry.id, targetId, { state: 'error', message: msg })
-      scheduleClearDispatch(entry.id, targetId, 3000)
+    const res = await dispatcher.dispatch(entry.id, targetId)
+    if (!res) return
+    entries = entries.map((e) => (e.id === entry.id ? res.entry : e))
+    onCountsChange(res.counts)
+    if (res.receipt.auto_marked_read) {
+      onWatchlistsRefresh()
     }
   }
 
@@ -247,7 +209,7 @@
             ...entryShortcuts({
               entry: focused,
               targets,
-              dispatchStates: dispatchByEntry[focused.id],
+              dispatchStates: dispatcher.forEntry(focused.id),
               onToggleRead: () => void handleToggleRead(focused),
               onToggleStar: () => void handleToggleStar(focused),
               onDispatch: (id) => void handleDispatch(focused, id),
@@ -345,7 +307,7 @@
         {targets}
         view={query.view}
         focused={idx === focusedIdx}
-        dispatchStates={dispatchByEntry[entry.id]}
+        dispatchStates={dispatcher.forEntry(entry.id)}
         onToggleRead={handleToggleRead}
         onToggleStar={handleToggleStar}
         onDispatch={handleDispatch}
