@@ -1,6 +1,7 @@
 <script lang="ts">
   import { copyToClipboard, matchingTargets, openLabel } from '../format'
-  import type { Entry, EntryStatusFilter, TargetSummary } from '../types'
+  import { routes } from '../routes'
+  import type { Entry, EntryView, TargetSummary } from '../types'
   import EntryMeta from './EntryMeta.svelte'
 
   export interface DispatchStatus {
@@ -11,7 +12,7 @@
   interface Props {
     entry: Entry
     targets: TargetSummary[]
-    statusContext: EntryStatusFilter
+    view: EntryView
     focused?: boolean
     dispatchStates?: Record<string, DispatchStatus>
     onToggleRead: (entry: Entry) => void
@@ -22,7 +23,7 @@
   let {
     entry,
     targets,
-    statusContext,
+    view,
     focused = false,
     dispatchStates = {},
     onToggleRead,
@@ -68,7 +69,7 @@
   <div class="flex min-w-0 flex-col gap-1">
     <div class="flex min-w-0 items-baseline gap-2">
       <a
-        href="/entries/{entry.id}"
+        href={routes.entry(entry.id)}
         class="wrap-break-word text-sm text-ink hover:text-accent hover:underline {entry.is_read
           ? 'font-normal'
           : 'font-semibold'}"
@@ -77,7 +78,7 @@
       </a>
     </div>
 
-    <EntryMeta {entry} {statusContext} />
+    <EntryMeta {entry} {view} />
   </div>
 
   <div class="col-start-2 mt-1 flex shrink-0 flex-wrap items-center gap-1.5 md:col-start-auto md:mt-0">

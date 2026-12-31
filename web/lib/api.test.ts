@@ -21,10 +21,8 @@ describe('api client', () => {
       .mockImplementation(async () => emptyPage())
 
     await api.listEntries({
-      status: 'unread',
-      starred: true,
-      watchlist_id: 2,
-      tag: '',
+      scope: { kind: 'watchlist', id: 2 },
+      view: 'starred',
       q: 'nixos',
       sort: 'oldest',
       limit: 50,
@@ -32,10 +30,8 @@ describe('api client', () => {
     })
 
     await api.listEntries({
-      status: 'all',
-      starred: false,
-      watchlist_id: null,
-      tag: 'movies',
+      scope: { kind: 'tag', tag: 'movies' },
+      view: 'all',
       q: '',
       sort: null,
       limit: 100,
@@ -43,10 +39,8 @@ describe('api client', () => {
     })
 
     await api.listEntries({
-      status: 'unread',
-      starred: false,
-      watchlist_id: null,
-      tag: '',
+      scope: { kind: 'all' },
+      view: 'unread',
       q: '',
       sort: null,
       limit: 100,
@@ -78,8 +72,15 @@ describe('api client', () => {
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => ok())
 
-    await api.bulkMarkRead({ watchlist_id: 4, before_id: 25, query: 'iso' })
-    await api.bulkMarkRead({ tag: 'movies', before_id: 10 })
+    await api.bulkMarkRead({
+      scope: { kind: 'watchlist', id: 4 },
+      before_id: 25,
+      query: 'iso',
+    })
+    await api.bulkMarkRead({
+      scope: { kind: 'tag', tag: 'movies' },
+      before_id: 10,
+    })
     await api.bulkMarkRead({ before_id: 5 })
 
     expect(fetchMock.mock.calls[0][0]).toBe(

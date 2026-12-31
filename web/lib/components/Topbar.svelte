@@ -1,9 +1,10 @@
 <script lang="ts">
   import { api } from '../api'
+  import { getNavItems, type NavSection, routes } from '../routes'
   import type { EntryCounts } from '../types'
 
   interface Props {
-    activeNav: 'unread' | 'starred' | 'all' | 'watchlists'
+    activeNav: NavSection
     counts: EntryCounts
     showKbd: boolean
     onToggleKbd: () => void
@@ -13,6 +14,8 @@
   let { activeNav, counts, showKbd, onToggleKbd, onRefreshed }: Props = $props()
 
   let refreshState = $state<'idle' | 'pending' | 'queued' | 'error'>('idle')
+  const navItems = getNavItems()
+  const homeHref = routes.entries({ view: 'unread' })
 
   async function handleRefreshAll() {
     if (refreshState === 'pending') return
@@ -40,54 +43,29 @@
   <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2">
     <nav class="flex flex-wrap items-center gap-1.5" aria-label="Main navigation">
       <a
-        href="/"
+        href={homeHref}
         class="mr-3 inline-flex items-center gap-1.5 font-mono text-base font-bold tracking-tight text-ink"
       >
         <span class="inline-block size-2 rounded-full bg-success"></span>
         blip
       </a>
 
-      <a
-        href="/"
-        class="{navLinkBase} {activeNav === 'unread'
-          ? 'bg-active text-ink'
-          : 'text-muted hover:bg-hover hover:text-ink'}"
-      >
-        Unread
-        <span class="rounded-full bg-border px-1.5 py-px font-mono text-2xs text-ink">
-          {counts.unread}
-        </span>
-      </a>
-
-      <a
-        href="/starred"
-        class="{navLinkBase} {activeNav === 'starred'
-          ? 'bg-active text-ink'
-          : 'text-muted hover:bg-hover hover:text-ink'}"
-      >
-        Starred
-        <span class="rounded-full bg-border px-1.5 py-px font-mono text-2xs text-ink">
-          {counts.starred}
-        </span>
-      </a>
-
-      <a
-        href="/all"
-        class="{navLinkBase} {activeNav === 'all'
-          ? 'bg-active text-ink'
-          : 'text-muted hover:bg-hover hover:text-ink'}"
-      >
-        All
-      </a>
-
-      <a
-        href="/watchlists"
-        class="{navLinkBase} {activeNav === 'watchlists'
-          ? 'bg-active text-ink'
-          : 'text-muted hover:bg-hover hover:text-ink'}"
-      >
-        Watchlists
-      </a>
+      {#each navItems as item (item.id)}
+        <a
+          href={item.href}
+          aria-current={activeNav === item.id ? 'page' : undefined}
+          class="{navLinkBase} {activeNav === item.id
+            ? 'bg-active text-ink'
+            : 'text-muted hover:bg-hover hover:text-ink'}"
+        >
+          {item.label}
+          {#if item.countKey}
+            <span class="rounded-full bg-border px-1.5 py-px font-mono text-2xs text-ink">
+              {counts[item.countKey]}
+            </span>
+          {/if}
+        </a>
+      {/each}
     </nav>
 
     <div class="flex flex-wrap items-center gap-1.5">

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
   import Topbar from '#lib/components/Topbar.svelte'
+  import { activeNavFor } from '#lib/routes.ts'
   import { shell } from '#lib/shell.svelte.ts'
   import { page } from '$app/state'
   import '../styles/app.css'
@@ -18,14 +19,7 @@
     return shell.subscribeToEvents()
   })
 
-  let activeNav = $derived.by<'unread' | 'starred' | 'all' | 'watchlists'>(() => {
-    const path = page.url.pathname
-    if (path.startsWith('/watchlists')) return 'watchlists'
-    if (path.startsWith('/entries/')) return 'all'
-    if (path === '/starred' || path.endsWith('/starred')) return 'starred'
-    if (path === '/all' || path.endsWith('/all')) return 'all'
-    return 'unread'
-  })
+  let activeNav = $derived(activeNavFor(page.route.id, page.params))
 
   function handleGlobalKeydown(ev: KeyboardEvent) {
     const tag = (ev.target as HTMLElement | null)?.tagName ?? ''

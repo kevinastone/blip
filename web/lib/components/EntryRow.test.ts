@@ -19,7 +19,7 @@ describe('EntryRow', () => {
       props: {
         entry,
         targets,
-        statusContext: 'unread',
+        view: 'unread',
         onToggleRead: vi.fn(),
         onToggleStar: vi.fn(),
         onDispatch: vi.fn(),
@@ -64,7 +64,7 @@ describe('EntryRow', () => {
       props: {
         entry,
         targets: [makeTarget()],
-        statusContext: 'unread',
+        view: 'unread',
         onToggleRead,
         onToggleStar,
         onDispatch,
@@ -93,7 +93,7 @@ describe('EntryRow', () => {
       props: {
         entry,
         targets,
-        statusContext: 'unread',
+        view: 'unread',
         dispatchStates: {
           t1: { state: 'pending' },
           t2: { state: 'ok', message: 'Added to queue' },

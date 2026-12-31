@@ -7,10 +7,8 @@ import EntriesView from './EntriesView.svelte'
 
 function baseQuery(overrides: Partial<EntriesQuery> = {}): EntriesQuery {
   return {
-    status: 'unread',
-    starred: false,
-    watchlist_id: null,
-    tag: '',
+    scope: { kind: 'all' },
+    view: 'unread',
     q: '',
     sort: null,
     limit: 100,
@@ -38,7 +36,10 @@ describe('EntriesView', () => {
     const onCountsChange = vi.fn()
     render(EntriesView, {
       props: {
-        query: baseQuery({ status: 'unread', watchlist_id: 2 }),
+        query: baseQuery({
+          view: 'unread',
+          scope: { kind: 'watchlist', id: 2 },
+        }),
         defaultSort: 'newest',
         watchlists: [makeWatchlist({ id: 2, title: 'Ubuntu' })],
         targets: [makeTarget()],
@@ -56,6 +57,10 @@ describe('EntriesView', () => {
     expect(screen.getByRole('link', { name: 'Unread' })).toHaveAttribute(
       'href',
       '/watchlists/2',
+    )
+    expect(screen.getByRole('link', { name: 'Unread' })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
     expect(screen.getByRole('link', { name: 'Starred' })).toHaveAttribute(
       'href',
@@ -82,7 +87,7 @@ describe('EntriesView', () => {
     const onNavigate = vi.fn()
     render(EntriesView, {
       props: {
-        query: baseQuery({ status: 'unread' }),
+        query: baseQuery({ view: 'unread' }),
         defaultSort: 'newest',
         watchlists: [makeWatchlist({ id: 5, title: 'NixOS', tag: 'movies' })],
         targets: [],
@@ -118,7 +123,7 @@ describe('EntriesView', () => {
 
     render(EntriesView, {
       props: {
-        query: baseQuery({ watchlist_id: 2, tag: 'linux', q: 'iso' }),
+        query: baseQuery({ scope: { kind: 'watchlist', id: 2 }, q: 'iso' }),
         defaultSort: 'newest',
         watchlists: [makeWatchlist({ id: 2, tag: 'linux' })],
         targets: [],
@@ -136,8 +141,7 @@ describe('EntriesView', () => {
     await waitFor(() => {
       expect(bulkMock).toHaveBeenCalledWith({
         before_id: 25,
-        watchlist_id: 2,
-        tag: 'linux',
+        scope: { kind: 'watchlist', id: 2 },
         query: 'iso',
       })
     })
