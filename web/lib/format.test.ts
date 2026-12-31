@@ -7,6 +7,7 @@ import {
   formatSwarm,
   matchingTargets,
   openLabel,
+  pluralize,
   watchlistIntervalLabel,
 } from './format'
 import { makeEntry, makeTarget, makeWatchlist } from './test-fixtures'
@@ -76,6 +77,15 @@ describe('format helpers', () => {
     expect(openLabel('nzb')).toBe('NZB')
     expect(openLabel('torrent')).toBe('Torrent')
     expect(openLabel('link')).toBe('Open')
+  })
+
+  it('pluralizes regular and irregular nouns', () => {
+    expect(pluralize(0, 'item')).toBe('items')
+    expect(pluralize(1, 'item')).toBe('item')
+    expect(pluralize(2, 'item')).toBe('items')
+    expect(pluralize(0, 'entry', 'entries')).toBe('entries')
+    expect(pluralize(1, 'entry', 'entries')).toBe('entry')
+    expect(pluralize(42, 'entry', 'entries')).toBe('entries')
   })
 })
 

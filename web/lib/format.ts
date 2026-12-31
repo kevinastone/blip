@@ -12,6 +12,20 @@ const localTimeFmt =
       })
     : null
 
+const pluralRules =
+  typeof Intl !== 'undefined' && Intl.PluralRules
+    ? new Intl.PluralRules('en')
+    : null
+
+export function pluralize(
+  count: number,
+  singular: string,
+  plural = `${singular}s`,
+): string {
+  const isOne = pluralRules ? pluralRules.select(count) === 'one' : count === 1
+  return isOne ? singular : plural
+}
+
 export function formatLocalDateTime(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
