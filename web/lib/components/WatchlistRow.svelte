@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
   import { api } from '../api'
   import { clock } from '../clock.svelte'
   import { formatRelativeTime, watchlistIntervalLabel } from '../format'
   import { routes } from '../routes'
   import type { Watchlist } from '../types'
-  import { parsePollOverride } from '../watchlists'
+  import AsyncActionButton from './AsyncActionButton.svelte'
+  import WatchlistEditRow from './WatchlistEditRow.svelte'
 
   interface Props {
     watchlist: Watchlist
@@ -13,8 +13,9 @@
     defaultIntervalSecs: number
     editing: boolean
     onToggleEdit: () => void
-    onChanged: () => Promise<void>
-    onError: (message: string | null) => void
+    onToggleEnabled: (wl: Watchlist) => void
+    onDelete: (wl: Watchlist) => void
+    onSaved: () => Promise<void>
   }
 
   let {
@@ -23,120 +24,10 @@
     defaultIntervalSecs,
     editing,
     onToggleEdit,
-    onChanged,
-    onError,
+    onToggleEnabled,
+    onDelete,
+    onSaved,
   }: Props = $props()
-
-  let editTitle = $state('')
-  let editTag = $state('')
-  let editInterval = $state<string | number | null>('')
-  let editUrl = $state('')
-  let editSubmitting = $state(false)
-  let editError = $state<string | null>(null)
-  let pollState = $state<'idle' | 'pending' | 'queued' | 'error'>('idle')
-  let pollTimer: ReturnType<typeof setTimeout> | null = null
-
-  onDestroy(() => {
-    if (pollTimer !== null) clearTimeout(pollTimer)
-  })
-
-  $effect(() => {
-    if (editing) {
-      editTitle = wl.title
-      editTag = wl.tag ?? ''
-      editInterval =
-        wl.poll_interval_secs !== null ? String(wl.poll_interval_secs) : ''
-      editUrl = ''
-      editError = null
-    }
-  })
-
-  async function handlePoll() {
-    if (pollTimer !== null) clearTimeout(pollTimer)
-    pollState = 'pending'
-    try {
-      await api.refreshWatchlist(wl.id)
-      pollState = 'queued'
-      pollTimer = setTimeout(() => {
-        pollState = 'idle'
-        pollTimer = null
-      }, 2000)
-    } catch {
-      pollState = 'error'
-      pollTimer = setTimeout(() => {
-        pollState = 'idle'
-        pollTimer = null
-      }, 2500)
-    }
-  }
-
-  async function handleToggleEnabled() {
-    onError(null)
-    try {
-      await api.updateWatchlist(wl.id, { enabled: !wl.enabled })
-      await onChanged()
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to toggle watchlist')
-    }
-  }
-
-  async function handleDelete() {
-    if (!window.confirm(`Delete watchlist "${wl.title}" and all its entries?`)) {
-      return
-    }
-    onError(null)
-    try {
-      await api.deleteWatchlist(wl.id)
-      if (editing) onToggleEdit()
-      await onChanged()
-    } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to delete watchlist')
-    }
-  }
-
-  async function handleEditSubmit(ev: SubmitEvent) {
-    ev.preventDefault()
-    if (editSubmitting) return
-    editError = null
-
-    const parsed = parsePollOverride(editInterval)
-    if (!parsed.ok) {
-      editError = parsed.error
-      return
-    }
-
-    const payload: {
-      title: string
-      tag: string | null
-      poll_interval_secs: number | null
-      url?: string
-    } = {
-      title: editTitle.trim(),
-      tag: editTag.trim() ? editTag.trim() : null,
-      poll_interval_secs: parsed.value,
-    }
-    if (editUrl.trim()) {
-      payload.url = editUrl.trim()
-    }
-
-    editSubmitting = true
-    try {
-      await api.updateWatchlist(wl.id, payload)
-      onToggleEdit()
-      await onChanged()
-    } catch (err) {
-      editError = err instanceof Error ? err.message : 'Failed to update watchlist'
-    } finally {
-      editSubmitting = false
-    }
-  }
-
-  const pollLabels: Record<typeof pollState, string> = {
-    idle: 'Poll',
-    pending: '…',
-    queued: 'Queued ✓',
-    error: 'Err',
-  }
 </script>
 
 <tr class="border-b border-border last:border-b-0">
@@ -208,18 +99,13 @@
 
   <td class="px-3 py-2 align-middle">
     <div class="flex flex-wrap items-center gap-1.5">
-      <button
-        type="button"
-        class="btn btn-sm {pollState === 'queued'
-          ? 'btn-ok'
-          : pollState === 'error'
-            ? 'btn-err'
-            : ''}"
-        disabled={pollState === 'pending'}
-        onclick={handlePoll}
-      >
-        {pollLabels[pollState]}
-      </button>
+      <AsyncActionButton
+        action={() => api.refreshWatchlist(wl.id)}
+        idleLabel="Poll"
+        pendingLabel="…"
+        okLabel="Queued ✓"
+        errorLabel="Err"
+      />
 
       {#if !strictMode}
         <button
@@ -232,7 +118,7 @@
           Edit
         </button>
 
-        <button type="button" class="btn btn-sm" onclick={handleToggleEnabled}>
+        <button type="button" class="btn btn-sm" onclick={() => onToggleEnabled(wl)}>
           {wl.enabled ? 'Pause' : 'Resume'}
         </button>
 
@@ -243,7 +129,7 @@
           title={wl.managed_by_config
             ? 'Remove from declarative config file to delete'
             : 'Delete watchlist'}
-          onclick={handleDelete}
+          onclick={() => onDelete(wl)}
         >
           Delete
         </button>
@@ -253,74 +139,10 @@
 </tr>
 
 {#if !strictMode && !wl.managed_by_config && editing}
-  <tr class="border-b border-border bg-bg last:border-b-0">
-    <td colspan="6" class="p-4">
-      <form onsubmit={handleEditSubmit}>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-[2fr_1.2fr_0.8fr_0.9fr]">
-          <div class="flex flex-col gap-1">
-            <label for="edit-title-{wl.id}" class="text-xs text-muted">Title</label>
-            <input
-              type="text"
-              id="edit-title-{wl.id}"
-              class="input-ctrl"
-              bind:value={editTitle}
-              required
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label for="edit-tag-{wl.id}" class="text-xs text-muted">
-              Tag (optional)
-            </label>
-            <input
-              type="text"
-              id="edit-tag-{wl.id}"
-              class="input-ctrl"
-              bind:value={editTag}
-              placeholder="tv, movies, isos…"
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label for="edit-interval-{wl.id}" class="text-xs text-muted">
-              Poll Override (secs)
-            </label>
-            <input
-              type="number"
-              id="edit-interval-{wl.id}"
-              class="input-ctrl"
-              bind:value={editInterval}
-              min="30"
-              placeholder="Inherit ({defaultIntervalSecs}s)"
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label for="edit-url-{wl.id}" class="text-xs text-muted">
-              Replace Feed URL (optional)
-            </label>
-            <input
-              type="url"
-              id="edit-url-{wl.id}"
-              class="input-ctrl"
-              bind:value={editUrl}
-              placeholder="Leave blank to keep current URL"
-            />
-          </div>
-        </div>
-
-        <div class="mt-3 flex flex-wrap items-center gap-2">
-          <button type="submit" class="btn btn-sm btn-primary" disabled={editSubmitting}>
-            {editSubmitting ? 'Saving…' : 'Save Changes'}
-          </button>
-          <button type="button" class="btn btn-sm" onclick={onToggleEdit}>
-            Cancel
-          </button>
-          {#if editError}
-            <span class="text-xs text-danger">{editError}</span>
-          {/if}
-        </div>
-      </form>
-    </td>
-  </tr>
+  <WatchlistEditRow
+    watchlist={wl}
+    {defaultIntervalSecs}
+    onCancel={onToggleEdit}
+    {onSaved}
+  />
 {/if}

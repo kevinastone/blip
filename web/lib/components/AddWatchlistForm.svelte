@@ -7,16 +7,16 @@
   interface Props {
     defaultIntervalSecs: number
     onCreated: () => Promise<void>
-    onError: (message: string | null) => void
   }
 
-  let { defaultIntervalSecs, onCreated, onError }: Props = $props()
+  let { defaultIntervalSecs, onCreated }: Props = $props()
 
   let url = $state('')
   let title = $state('')
   let tag = $state('')
   let interval = $state<string | number | null>('')
   let submitting = $state(false)
+  let submitError = $state<string | null>(null)
 
   let previewLoading = $state(false)
   let previewError = $state<string | null>(null)
@@ -25,11 +25,11 @@
   async function handleSubmit(ev: SubmitEvent) {
     ev.preventDefault()
     if (submitting) return
-    onError(null)
+    submitError = null
 
     const parsed = parsePollOverride(interval)
     if (!parsed.ok) {
-      onError(parsed.error)
+      submitError = parsed.error
       return
     }
 
@@ -50,7 +50,8 @@
       previewError = null
       await onCreated()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to create watchlist')
+      submitError =
+        err instanceof Error ? err.message : 'Failed to create watchlist'
     } finally {
       submitting = false
     }
@@ -140,6 +141,9 @@
       <button type="button" class="btn" disabled={previewLoading} onclick={handlePreview}>
         {previewLoading ? 'Fetching…' : 'Preview Feed'}
       </button>
+      {#if submitError}
+        <span class="text-xs text-danger" role="alert">{submitError}</span>
+      {/if}
     </div>
   </form>
 
