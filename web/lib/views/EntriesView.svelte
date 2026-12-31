@@ -4,7 +4,7 @@
   import type { DispatchStatus } from '../components/DispatchButtons.svelte'
   import EntryRow from '../components/EntryRow.svelte'
   import EntryViewTabs from '../components/EntryViewTabs.svelte'
-  import { copyToClipboard, matchingTargets } from '../format'
+  import { copyToClipboard, matchingTargets, pluralize } from '../format'
   import { isTypingTarget } from '../keyboard'
   import { routes } from '../routes'
   import type {
@@ -365,7 +365,7 @@
   <div class="mt-4 flex items-center justify-between text-sm text-muted">
     <span>
       Showing {query.offset + 1}–{query.offset + entries.length} of {totalMatching}
-      {totalMatching === 1 ? 'entry' : 'entries'}
+      {pluralize(totalMatching, 'entry', 'entries')}
     </span>
     <div class="flex items-center gap-2">
       {#if hasPrev}

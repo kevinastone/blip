@@ -7,6 +7,7 @@
     formatSize,
     formatSwarm,
     payloadBadgeClasses,
+    pluralize,
     watchlistIntervalLabel,
   } from '../format'
   import { routes } from '../routes'
@@ -331,7 +332,7 @@
         {:else if previewData}
           <div class="mb-2 text-sm text-muted">
             Parsed “{previewData.title ?? 'Untitled Feed'}” — showing {previewData.entries.length}
-            sample entries:
+            {pluralize(previewData.entries.length, 'sample entry', 'sample entries')}:
           </div>
           <div class="overflow-hidden rounded-lg border border-border bg-bg">
             {#each previewData.entries as item (item.guid)}
