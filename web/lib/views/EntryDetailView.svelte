@@ -2,10 +2,9 @@
   import { onDestroy } from 'svelte'
   import { api } from '../api'
   import CopyLinkButton from '../components/CopyLinkButton.svelte'
-  import DispatchButtons, {
-    type DispatchStatus,
-  } from '../components/DispatchButtons.svelte'
+  import DispatchButtons from '../components/DispatchButtons.svelte'
   import EntryMeta from '../components/EntryMeta.svelte'
+  import { DispatchController } from '../dispatch.svelte'
   import { formatLocalDateTime, matchingTargets, openLabel } from '../format'
   import { entryShortcuts, handleShortcut } from '../keyboard'
   import { routes } from '../routes'
@@ -33,16 +32,12 @@
   let loading = $state(true)
   let errorMsg = $state<string | null>(null)
   let actionError = $state<string | null>(null)
-  let dispatchStates = $state<Record<string, DispatchStatus>>({})
+  const dispatcher = new DispatchController()
 
-  const dispatchTimers = new Map<string, ReturnType<typeof setTimeout>>()
-
-  onDestroy(() => {
-    for (const timer of dispatchTimers.values()) clearTimeout(timer)
-    dispatchTimers.clear()
-  })
+  onDestroy(() => dispatcher.destroy())
 
   let entryTargets = $derived(entry ? matchingTargets(targets, entry) : [])
+  let dispatchStates = $derived(entry ? dispatcher.forEntry(entry.id) : {})
   let backLabel = $derived(
     backHref === routes.entries({ view: 'unread' })
       ? '← Back to Unread'
@@ -71,21 +66,6 @@
       cancelled = true
     }
   })
-
-  function setDispatchState(targetId: string, status: DispatchStatus | null) {
-    const prev = dispatchTimers.get(targetId)
-    if (prev !== undefined) {
-      clearTimeout(prev)
-      dispatchTimers.delete(targetId)
-    }
-    if (status === null) {
-      const next = { ...dispatchStates }
-      delete next[targetId]
-      dispatchStates = next
-    } else {
-      dispatchStates = { ...dispatchStates, [targetId]: status }
-    }
-  }
 
   async function handleToggleRead() {
     if (!entry) return
@@ -118,25 +98,11 @@
 
   async function handleDispatch(targetId: string) {
     if (!entry) return
-    setDispatchState(targetId, { state: 'pending' })
-    try {
-      const res = await api.dispatchEntry(entry.id, targetId)
-      entry = res.entry
-      onCountsChange(res.counts)
-      if (res.receipt.auto_marked_read) onWatchlistsRefresh()
-      setDispatchState(targetId, { state: 'ok', message: res.receipt.message })
-      dispatchTimers.set(
-        targetId,
-        setTimeout(() => setDispatchState(targetId, null), 2500),
-      )
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Dispatch failed'
-      setDispatchState(targetId, { state: 'error', message: msg })
-      dispatchTimers.set(
-        targetId,
-        setTimeout(() => setDispatchState(targetId, null), 3000),
-      )
-    }
+    const res = await dispatcher.dispatch(entry.id, targetId)
+    if (!res) return
+    entry = res.entry
+    onCountsChange(res.counts)
+    if (res.receipt.auto_marked_read) onWatchlistsRefresh()
   }
 
   function handleKeydown(ev: KeyboardEvent) {
