@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clock } from '../clock.svelte'
   import {
     formatLocalDateTime,
     formatRelativeTime,
@@ -56,6 +57,6 @@
   {/if}
 
   <time datetime={effectiveIso} title={formatLocalDateTime(effectiveIso)}>
-    {formatRelativeTime(effectiveIso)}
+    {formatRelativeTime(effectiveIso, clock.now)}
   </time>
 </div>

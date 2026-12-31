@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { api } from '../api'
+  import { clock } from '../clock.svelte'
   import { formatRelativeTime, watchlistIntervalLabel } from '../format'
   import { routes } from '../routes'
   import type { Watchlist } from '../types'
@@ -181,7 +182,11 @@
   </td>
 
   <td class="px-3 py-2 align-middle">
-    <div>{wl.poll.last_polled_at ? formatRelativeTime(wl.poll.last_polled_at) : 'never'}</div>
+    <div>
+      {wl.poll.last_polled_at
+        ? formatRelativeTime(wl.poll.last_polled_at, clock.now)
+        : 'never'}
+    </div>
     {#if wl.poll.last_error}
       <div class="text-xs text-danger" title={wl.poll.last_error}>
         ⚠ {wl.poll.last_error}
