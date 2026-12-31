@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { api } from '../api'
+  import CopyLinkButton from '../components/CopyLinkButton.svelte'
+  import DispatchButtons, {
+    type DispatchStatus,
+  } from '../components/DispatchButtons.svelte'
   import EntryMeta from '../components/EntryMeta.svelte'
-  import type { DispatchStatus } from '../components/EntryRow.svelte'
-  import { copyToClipboard, formatLocalDateTime, matchingTargets, openLabel } from '../format'
+  import { formatLocalDateTime, matchingTargets, openLabel } from '../format'
   import { routes } from '../routes'
   import type { Entry, EntryCounts, TargetSummary } from '../types'
 
@@ -18,8 +22,14 @@
   let entry = $state<Entry | null>(null)
   let loading = $state(true)
   let errorMsg = $state<string | null>(null)
-  let copied = $state(false)
   let dispatchStates = $state<Record<string, DispatchStatus>>({})
+
+  const dispatchTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  onDestroy(() => {
+    for (const timer of dispatchTimers.values()) clearTimeout(timer)
+    dispatchTimers.clear()
+  })
 
   let entryTargets = $derived(entry ? matchingTargets(targets, entry) : [])
 
@@ -45,6 +55,21 @@
     }
   })
 
+  function setDispatchState(targetId: string, status: DispatchStatus | null) {
+    const prev = dispatchTimers.get(targetId)
+    if (prev !== undefined) {
+      clearTimeout(prev)
+      dispatchTimers.delete(targetId)
+    }
+    if (status === null) {
+      const next = { ...dispatchStates }
+      delete next[targetId]
+      dispatchStates = next
+    } else {
+      dispatchStates = { ...dispatchStates, [targetId]: status }
+    }
+  }
+
   async function handleToggleRead() {
     if (!entry) return
     const res = await api.updateEntry(entry.id, { is_read: !entry.is_read })
@@ -62,43 +87,25 @@
 
   async function handleDispatch(targetId: string) {
     if (!entry) return
-    dispatchStates = { ...dispatchStates, [targetId]: { state: 'pending' } }
+    setDispatchState(targetId, { state: 'pending' })
     try {
       const res = await api.dispatchEntry(entry.id, targetId)
       entry = res.entry
       onCountsChange(res.counts)
       if (res.receipt.auto_marked_read) onWatchlistsRefresh()
-      dispatchStates = {
-        ...dispatchStates,
-        [targetId]: { state: 'ok', message: res.receipt.message },
-      }
-      setTimeout(() => {
-        const next = { ...dispatchStates }
-        delete next[targetId]
-        dispatchStates = next
-      }, 2500)
+      setDispatchState(targetId, { state: 'ok', message: res.receipt.message })
+      dispatchTimers.set(
+        targetId,
+        setTimeout(() => setDispatchState(targetId, null), 2500),
+      )
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Dispatch failed'
-      dispatchStates = { ...dispatchStates, [targetId]: { state: 'error', message: msg } }
-      setTimeout(() => {
-        const next = { ...dispatchStates }
-        delete next[targetId]
-        dispatchStates = next
-      }, 3000)
+      setDispatchState(targetId, { state: 'error', message: msg })
+      dispatchTimers.set(
+        targetId,
+        setTimeout(() => setDispatchState(targetId, null), 3000),
+      )
     }
-  }
-
-  async function handleCopyClick(ev: MouseEvent) {
-    if (!entry?.download_url) return
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
-      return
-    }
-    ev.preventDefault()
-    await copyToClipboard(entry.download_url)
-    copied = true
-    setTimeout(() => {
-      copied = false
-    }, 1500)
   }
 </script>
 
@@ -130,29 +137,11 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5">
-      {#each entryTargets as t (t.id)}
-        <button
-          type="button"
-          class="btn btn-sm btn-dispatch {dispatchStates[t.id]?.state === 'ok'
-            ? 'btn-ok'
-            : dispatchStates[t.id]?.state === 'error'
-              ? 'btn-err'
-              : ''}"
-          disabled={dispatchStates[t.id]?.state === 'pending'}
-          onclick={() => handleDispatch(t.id)}
-          title={dispatchStates[t.id]?.message ?? `Send to ${t.name}`}
-        >
-          {#if dispatchStates[t.id]?.state === 'pending'}
-            Sending…
-          {:else if dispatchStates[t.id]?.state === 'ok'}
-            Sent ✓
-          {:else if dispatchStates[t.id]?.state === 'error'}
-            Failed
-          {:else}
-            → {t.name}
-          {/if}
-        </button>
-      {/each}
+      <DispatchButtons
+        targets={entryTargets}
+        states={dispatchStates}
+        onDispatch={handleDispatch}
+      />
 
       {#if entry.entry_url}
         <a
@@ -166,14 +155,7 @@
       {/if}
 
       {#if entry.download_url}
-        <a
-          href={entry.download_url}
-          class="btn btn-sm {copied ? 'btn-ok' : ''}"
-          onclick={handleCopyClick}
-          title="Left-click to copy {entry.payload_kind.toUpperCase()} URL, or right-click as a link"
-        >
-          {copied ? 'Copied ✓' : 'Copy Link'}
-        </a>
+        <CopyLinkButton url={entry.download_url} payloadKind={entry.payload_kind} />
         <a
           href={entry.download_url}
           class="btn btn-sm"

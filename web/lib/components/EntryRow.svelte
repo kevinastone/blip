@@ -1,13 +1,10 @@
 <script lang="ts">
-  import { copyToClipboard, matchingTargets, openLabel } from '../format'
+  import { matchingTargets, openLabel } from '../format'
   import { routes } from '../routes'
   import type { Entry, EntryView, TargetSummary } from '../types'
+  import CopyLinkButton from './CopyLinkButton.svelte'
+  import DispatchButtons, { type DispatchStatus } from './DispatchButtons.svelte'
   import EntryMeta from './EntryMeta.svelte'
-
-  export interface DispatchStatus {
-    state: 'pending' | 'ok' | 'error'
-    message?: string
-  }
 
   interface Props {
     entry: Entry
@@ -31,21 +28,7 @@
     onDispatch,
   }: Props = $props()
 
-  let copied = $state(false)
   let rowTargets = $derived(matchingTargets(targets, entry))
-
-  async function handleCopyClick(ev: MouseEvent) {
-    if (!entry.download_url) return
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
-      return
-    }
-    ev.preventDefault()
-    await copyToClipboard(entry.download_url)
-    copied = true
-    setTimeout(() => {
-      copied = false
-    }, 1500)
-  }
 </script>
 
 <article
@@ -82,29 +65,11 @@
   </div>
 
   <div class="col-start-2 mt-1 flex shrink-0 flex-wrap items-center gap-1.5 md:col-start-auto md:mt-0">
-    {#each rowTargets as t (t.id)}
-      <button
-        type="button"
-        class="btn btn-sm btn-dispatch {dispatchStates[t.id]?.state === 'ok'
-          ? 'btn-ok'
-          : dispatchStates[t.id]?.state === 'error'
-            ? 'btn-err'
-            : ''}"
-        disabled={dispatchStates[t.id]?.state === 'pending'}
-        onclick={() => onDispatch(entry, t.id)}
-        title={dispatchStates[t.id]?.message ?? `Send to ${t.name}`}
-      >
-        {#if dispatchStates[t.id]?.state === 'pending'}
-          Sending…
-        {:else if dispatchStates[t.id]?.state === 'ok'}
-          Sent ✓
-        {:else if dispatchStates[t.id]?.state === 'error'}
-          Failed
-        {:else}
-          → {t.name}
-        {/if}
-      </button>
-    {/each}
+    <DispatchButtons
+      targets={rowTargets}
+      states={dispatchStates}
+      onDispatch={(targetId) => onDispatch(entry, targetId)}
+    />
 
     {#if entry.entry_url}
       <a
@@ -119,14 +84,7 @@
     {/if}
 
     {#if entry.download_url}
-      <a
-        href={entry.download_url}
-        class="btn btn-sm {copied ? 'btn-ok' : ''}"
-        onclick={handleCopyClick}
-        title="Left-click to copy {entry.payload_kind.toUpperCase()} URL, or right-click as a link"
-      >
-        {copied ? 'Copied ✓' : 'Copy Link'}
-      </a>
+      <CopyLinkButton url={entry.download_url} payloadKind={entry.payload_kind} />
       <a
         href={entry.download_url}
         class="btn btn-sm"
