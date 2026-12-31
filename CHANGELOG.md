@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.2](https://github.com/kevinastone/blip/compare/v0.3.1...v0.3.2) (2026-12-31)
+
+
+### Features
+
+* **web:** live-update relative timestamps with visibility-aware reactive clock ([eafd37c](https://github.com/kevinastone/blip/commit/eafd37c97f90fd6b87e8d727209b94324c71b636))
+* **web:** load entries and detail via SvelteKit +page.ts for hover preloading ([63da3b5](https://github.com/kevinastone/blip/commit/63da3b5406b7098cc2204b8d68fa9eeff8e502f7))
+* **web:** preserve back navigation and add EntryDetailView shortcuts and error banner ([5e60ba2](https://github.com/kevinastone/blip/commit/5e60ba23bf81a9259d409f605af5a1e3c09f353a))
+
+
+### Bug Fixes
+
+* **storage:** escape LIKE wildcards in entry title search ([100a5ad](https://github.com/kevinastone/blip/commit/100a5ad1a42932cc85e1fa9c9cd846db1620abb7))
+* **web:** surface shell startup errors with retry and show pagination item range ([703fca0](https://github.com/kevinastone/blip/commit/703fca0c8521dfc1968dc2350f6dc58469fe844e))
+
 ## [0.3.1](https://github.com/kevinastone/blip/compare/v0.3.0...v0.3.1) (2026-12-30)
 
 
