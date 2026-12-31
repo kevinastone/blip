@@ -4,6 +4,7 @@ import type {
   Entry,
   EntryListPage,
   EntryMutationResponse,
+  EntryScope,
   MarkReadResponse,
   ParsedFeed,
   StatusResponse,
@@ -111,18 +112,22 @@ export const api = {
     }),
 
   listEntries: (query: EntriesQuery) => {
-    let path = '/api/v1'
-    if (query.watchlist_id !== null) {
-      path += `/watchlists/${query.watchlist_id}/entries`
-    } else if (query.tag) {
-      path += `/tags/${encodeURIComponent(query.tag)}/entries`
-    } else {
-      path += '/entries'
+    let path: string
+    switch (query.scope.kind) {
+      case 'watchlist':
+        path = `/api/v1/watchlists/${query.scope.id}/entries`
+        break
+      case 'tag':
+        path = `/api/v1/tags/${encodeURIComponent(query.scope.tag)}/entries`
+        break
+      case 'all':
+        path = '/api/v1/entries'
+        break
     }
 
-    if (query.starred) {
+    if (query.view === 'starred') {
       path += '/starred'
-    } else if (query.status === 'all') {
+    } else if (query.view === 'all') {
       path += '/all'
     }
 
@@ -152,19 +157,18 @@ export const api = {
     }),
 
   bulkMarkRead: (payload: {
+    scope?: EntryScope
     entry_ids?: number[]
-    watchlist_id?: number
-    tag?: string
     query?: string
     before_id?: number
   }) => {
-    const { watchlist_id, tag, ...body } = payload
-    const path =
-      watchlist_id !== undefined
-        ? `/api/v1/watchlists/${watchlist_id}/entries/mark-read`
-        : tag
-          ? `/api/v1/tags/${encodeURIComponent(tag)}/entries/mark-read`
-          : '/api/v1/entries/mark-read'
+    const { scope, ...body } = payload
+    let path = '/api/v1/entries/mark-read'
+    if (scope?.kind === 'watchlist') {
+      path = `/api/v1/watchlists/${scope.id}/entries/mark-read`
+    } else if (scope?.kind === 'tag') {
+      path = `/api/v1/tags/${encodeURIComponent(scope.tag)}/entries/mark-read`
+    }
     return request<MarkReadResponse>(path, {
       method: 'POST',
       body: JSON.stringify(body),

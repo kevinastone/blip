@@ -1,6 +1,11 @@
 export type PayloadKind = 'magnet' | 'nzb' | 'torrent' | 'link'
 
-export type EntryStatusFilter = 'unread' | 'read' | 'all'
+export type EntryView = 'unread' | 'starred' | 'all'
+
+export type EntryScope =
+  | { kind: 'all' }
+  | { kind: 'watchlist'; id: number }
+  | { kind: 'tag'; tag: string }
 
 export type EntrySortOrder =
   'newest' | 'oldest' | 'discovered_newest' | 'discovered_oldest'
@@ -136,10 +141,8 @@ export interface MarkReadResponse {
 }
 
 export interface EntriesQuery {
-  status: EntryStatusFilter
-  starred: boolean
-  watchlist_id: number | null
-  tag: string
+  scope: EntryScope
+  view: EntryView
   q: string
   sort: EntrySortOrder | null
   limit: number

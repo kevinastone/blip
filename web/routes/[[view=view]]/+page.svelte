@@ -1,23 +1,8 @@
 <script lang="ts">
-  import { parseEntriesQuery } from '#lib/entries-query.ts'
-  import { shell } from '#lib/shell.svelte.ts'
-  import EntriesView from '#lib/views/EntriesView.svelte'
-  import { goto } from '$app/navigation'
-  import { page } from '$app/state'
+  import EntriesRoute from '#lib/components/EntriesRoute.svelte'
+  import type { PageProps } from './$types'
 
-  let query = $derived(
-    parseEntriesQuery(page.url.searchParams, { view: page.params.view }),
-  )
+  let { params }: PageProps = $props()
 </script>
 
-<EntriesView
-  {query}
-  defaultSort={shell.status?.default_sort ?? 'newest'}
-  watchlists={shell.watchlists}
-  targets={shell.targets}
-  unreadCount={shell.counts.unread}
-  refreshToken={shell.refreshToken}
-  onCountsChange={(c) => shell.setCounts(c)}
-  onWatchlistsRefresh={() => shell.refreshWatchlists()}
-  onNavigate={(href) => goto(href)}
-/>
+<EntriesRoute entryScope={{ kind: 'all' }} view={params.view} />

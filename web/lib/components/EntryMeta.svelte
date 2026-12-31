@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { buildEntriesHref } from '../entries-query'
   import {
     formatLocalDateTime,
     formatRelativeTime,
@@ -7,15 +6,16 @@
     formatSwarm,
     payloadBadgeClasses,
   } from '../format'
-  import type { Entry, EntryStatusFilter } from '../types'
+  import { routes } from '../routes'
+  import type { Entry, EntryView } from '../types'
 
   interface Props {
     entry: Entry
-    statusContext: EntryStatusFilter
+    view: EntryView
     class?: string
   }
 
-  let { entry, statusContext, class: className = '' }: Props = $props()
+  let { entry, view, class: className = '' }: Props = $props()
 
   let effectiveIso = $derived(entry.published_at ?? entry.discovered_at)
   let sizeLabel = $derived(formatSize(entry.size_bytes))
@@ -28,7 +28,7 @@
   </span>
 
   <a
-    href={buildEntriesHref({ status: statusContext, watchlist_id: entry.watchlist.id })}
+    href={routes.entries({ scope: { kind: 'watchlist', id: entry.watchlist.id }, view })}
     class="badge border-border bg-bg font-sans font-medium text-muted transition-colors hover:border-accent hover:text-ink"
   >
     {entry.watchlist.title}
@@ -36,7 +36,7 @@
 
   {#if entry.watchlist.tag}
     <a
-      href={buildEntriesHref({ status: statusContext, tag: entry.watchlist.tag })}
+      href={routes.entries({ scope: { kind: 'tag', tag: entry.watchlist.tag }, view })}
       class="badge bg-accent/12 text-accent hover:bg-accent/20"
     >
       #{entry.watchlist.tag}

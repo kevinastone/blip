@@ -1,13 +1,13 @@
 <script lang="ts">
   import { shell } from '#lib/shell.svelte.ts'
   import EntryDetailView from '#lib/views/EntryDetailView.svelte'
-  import { page } from '$app/state'
+  import type { PageProps } from './$types'
 
-  let entryId = $derived(Number(page.params.id))
+  let { params }: PageProps = $props()
 </script>
 
 <EntryDetailView
-  {entryId}
+  entryId={params.id}
   targets={shell.targets}
   onCountsChange={(c) => shell.setCounts(c)}
   onWatchlistsRefresh={() => shell.refreshWatchlists()}

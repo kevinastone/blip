@@ -1,8 +1,8 @@
 <script lang="ts">
   import { api } from '../api'
   import EntryRow, { type DispatchStatus } from '../components/EntryRow.svelte'
-  import { buildEntriesHref } from '../entries-query'
   import { copyToClipboard, matchingTargets } from '../format'
+  import { ENTRY_VIEWS, routes } from '../routes'
   import type {
     EntriesQuery,
     Entry,
@@ -36,24 +36,26 @@
     onNavigate,
   }: Props = $props()
 
-  let activeWatchlist = $derived(
-    query.watchlist_id !== null
-      ? (watchlists.find((w) => w.id === query.watchlist_id) ?? null)
-      : null,
-  )
+  let activeWatchlist = $derived.by(() => {
+    if (query.scope.kind !== 'watchlist') return null
+    const id = query.scope.id
+    return watchlists.find((w) => w.id === id) ?? null
+  })
 
   let pageTitle = $derived.by(() => {
-    const scope = activeWatchlist
-      ? activeWatchlist.title
-      : query.tag
-        ? `#${query.tag}`
-        : null
-    if (scope) {
-      if (query.starred) return `${scope} · Starred`
-      return query.status === 'unread' ? scope : `${scope} · All`
+    const scopeLabel =
+      query.scope.kind === 'watchlist'
+        ? (activeWatchlist?.title ?? `Watchlist #${query.scope.id}`)
+        : query.scope.kind === 'tag'
+          ? `#${query.scope.tag}`
+          : null
+
+    if (scopeLabel) {
+      if (query.view === 'starred') return `${scopeLabel} · Starred`
+      return query.view === 'unread' ? scopeLabel : `${scopeLabel} · All`
     }
-    if (query.starred) return 'Starred Releases'
-    return query.status === 'unread' ? `Unread (${unreadCount})` : 'All Releases'
+    if (query.view === 'starred') return 'Starred Releases'
+    return query.view === 'unread' ? `Unread (${unreadCount})` : 'All Releases'
   })
 
   let entries = $state<Entry[]>([])
@@ -92,43 +94,27 @@
   let hasPrev = $derived(query.offset > 0)
   let hasNext = $derived(query.offset + query.limit < totalMatching)
 
-  let unreadUrl = $derived(
-    buildEntriesHref(
-      { ...query, status: 'unread', starred: false, offset: 0 },
-      defaultSort,
-    ),
-  )
-  let starredUrl = $derived(
-    buildEntriesHref(
-      { ...query, status: 'all', starred: true, offset: 0 },
-      defaultSort,
-    ),
+  let viewLinks = $derived(
+    ENTRY_VIEWS.map((v) => ({
+      ...v,
+      active: query.view === v.id,
+      href: routes.entries({ ...query, view: v.id, offset: 0 }, defaultSort),
+    })),
   )
   let allUrl = $derived(
-    buildEntriesHref(
-      { ...query, status: 'all', starred: false, offset: 0 },
-      defaultSort,
-    ),
+    routes.entries({ ...query, view: 'all', offset: 0 }, defaultSort),
   )
   let clearUrl = $derived(
-    buildEntriesHref(
-      {
-        status: query.status,
-        starred: query.starred,
-        watchlist_id: query.watchlist_id,
-        tag: query.tag,
-      },
-      defaultSort,
-    ),
+    routes.entries({ scope: query.scope, view: query.view }, defaultSort),
   )
   let prevUrl = $derived(
-    buildEntriesHref(
+    routes.entries(
       { ...query, sort: effectiveSort, offset: Math.max(0, query.offset - query.limit) },
       defaultSort,
     ),
   )
   let nextUrl = $derived(
-    buildEntriesHref(
+    routes.entries(
       { ...query, sort: effectiveSort, offset: query.offset + query.limit },
       defaultSort,
     ),
@@ -166,7 +152,7 @@
       ...patch,
       offset: patch.offset ?? 0,
     }
-    onNavigate?.(buildEntriesHref(next, defaultSort))
+    onNavigate?.(routes.entries(next, defaultSort))
   }
 
   function handleSearchSubmit(ev: SubmitEvent) {
@@ -229,8 +215,7 @@
     try {
       const res = await api.bulkMarkRead({
         before_id: maxVisibleId,
-        watchlist_id: query.watchlist_id ?? undefined,
-        tag: query.tag || undefined,
+        scope: query.scope,
         query: query.q || undefined,
       })
       onCountsChange(res.counts)
@@ -293,7 +278,7 @@
         }
       } else if (ev.key === 'Enter' || ev.key === 'o') {
         ev.preventDefault()
-        onNavigate?.(`/entries/${focused.id}`)
+        onNavigate?.(routes.entry(focused.id))
       } else if (ev.key === 'v' && focused.entry_url) {
         ev.preventDefault()
         window.open(focused.entry_url, '_blank', 'noopener')
@@ -308,32 +293,34 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#if query.watchlist_id !== null || query.tag}
+{#if query.scope.kind !== 'all'}
   <div
     class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-elevated px-3 py-2 text-sm"
   >
     <div class="flex flex-wrap items-center gap-2">
-      {#if query.watchlist_id !== null}
-        <a href="/watchlists" class="text-muted hover:text-ink hover:underline">Watchlists</a>
+      {#if query.scope.kind === 'watchlist'}
+        <a href={routes.watchlists()} class="text-muted hover:text-ink hover:underline">Watchlists</a>
         <span class="text-dim">/</span>
         <span class="font-semibold text-ink">
-          {activeWatchlist?.title ?? `Watchlist #${query.watchlist_id}`}
+          {activeWatchlist?.title ?? `Watchlist #${query.scope.id}`}
         </span>
         {#if activeWatchlist?.tag}
           <a
-            href={buildEntriesHref({ status: query.status, starred: query.starred, tag: activeWatchlist.tag })}
+            href={routes.entries({ scope: { kind: 'tag', tag: activeWatchlist.tag }, view: query.view })}
             class="badge bg-accent/12 text-accent hover:bg-accent/20"
           >
             #{activeWatchlist.tag}
           </a>
         {/if}
-      {:else if query.tag}
-        <a href="/" class="text-muted hover:text-ink hover:underline">All watchlists</a>
+      {:else if query.scope.kind === 'tag'}
+        <a href={routes.entries({ view: query.view })} class="text-muted hover:text-ink hover:underline">
+          All watchlists
+        </a>
         <span class="text-dim">/</span>
-        <span class="badge bg-accent/12 text-accent">#{query.tag}</span>
+        <span class="badge bg-accent/12 text-accent">#{query.scope.tag}</span>
       {/if}
     </div>
-    <a href="/" class="text-xs text-muted hover:text-ink hover:underline">
+    <a href={routes.entries({ view: 'unread' })} class="text-xs text-muted hover:text-ink hover:underline">
       View all feeds
     </a>
   </div>
@@ -346,32 +333,17 @@
     class="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-md border border-border bg-surface p-0.5"
     aria-label="Entry view filter"
   >
-    <a
-      href={unreadUrl}
-      class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {!query.starred &&
-      query.status === 'unread'
-        ? 'bg-accent font-semibold text-accent-fg'
-        : 'text-muted hover:bg-hover hover:text-ink'}"
-    >
-      Unread
-    </a>
-    <a
-      href={starredUrl}
-      class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {query.starred
-        ? 'bg-accent font-semibold text-accent-fg'
-        : 'text-muted hover:bg-hover hover:text-ink'}"
-    >
-      Starred
-    </a>
-    <a
-      href={allUrl}
-      class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {!query.starred &&
-      query.status !== 'unread'
-        ? 'bg-accent font-semibold text-accent-fg'
-        : 'text-muted hover:bg-hover hover:text-ink'}"
-    >
-      All
-    </a>
+    {#each viewLinks as link (link.id)}
+      <a
+        href={link.href}
+        aria-current={link.active ? 'page' : undefined}
+        class="inline-flex h-full items-center rounded px-3 text-sm font-medium transition-colors {link.active
+          ? 'bg-accent font-semibold text-accent-fg'
+          : 'text-muted hover:bg-hover hover:text-ink'}"
+      >
+        {link.label}
+      </a>
+    {/each}
   </nav>
 
   <form class="flex flex-1 flex-wrap items-center gap-2" onsubmit={handleSearchSubmit}>
@@ -383,12 +355,15 @@
       aria-label="Search releases"
     />
 
-    {#if query.watchlist_id === null && tags.length > 0}
+    {#if query.scope.kind !== 'watchlist' && tags.length > 0}
       <select
         class="input-ctrl"
         aria-label="Filter by tag"
-        value={query.tag}
-        onchange={(ev) => updateQuery({ tag: ev.currentTarget.value })}
+        value={query.scope.kind === 'tag' ? query.scope.tag : ''}
+        onchange={(ev) => {
+          const val = ev.currentTarget.value
+          updateQuery({ scope: val ? { kind: 'tag', tag: val } : { kind: 'all' } })
+        }}
       >
         <option value="">All tags</option>
         {#each tags as t (t)}
@@ -441,10 +416,10 @@
   <div class="rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
     {#if watchlists.length === 0}
       <p class="mb-3">No watchlists configured yet.</p>
-      <a href="/watchlists" class="btn btn-primary">Add your first RSS watchlist</a>
+      <a href={routes.watchlists()} class="btn btn-primary">Add your first RSS watchlist</a>
     {:else}
       <p class="mb-3">No matching entries in this view.</p>
-      {#if query.status === 'unread'}
+      {#if query.view === 'unread'}
         <a href={allUrl} class="btn">Show all entries</a>
       {/if}
     {/if}
@@ -455,7 +430,7 @@
       <EntryRow
         {entry}
         {targets}
-        statusContext={query.status}
+        view={query.view}
         focused={idx === focusedIdx}
         dispatchStates={dispatchByEntry[entry.id]}
         onToggleRead={handleToggleRead}

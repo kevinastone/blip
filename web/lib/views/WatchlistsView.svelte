@@ -1,6 +1,5 @@
 <script lang="ts">
   import { api } from '../api'
-  import { buildEntriesHref } from '../entries-query'
   import {
     copyToClipboard,
     formatDefaultInterval,
@@ -10,6 +9,7 @@
     payloadBadgeClasses,
     watchlistIntervalLabel,
   } from '../format'
+  import { routes } from '../routes'
   import type { ParsedFeed, StatusResponse, Watchlist } from '../types'
 
   interface Props {
@@ -412,7 +412,7 @@
               <td class="px-3 py-2 align-middle">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <a
-                    href={buildEntriesHref({ status: 'unread', watchlist_id: wl.id })}
+                    href={routes.entries({ scope: { kind: 'watchlist', id: wl.id }, view: 'unread' })}
                     class="font-semibold text-ink hover:text-accent hover:underline"
                   >
                     {wl.title}
@@ -429,7 +429,12 @@
                     <span class="badge border-border bg-hover text-muted">PAUSED</span>
                   {/if}
                   {#if wl.tag}
-                    <span class="badge bg-accent/12 text-accent">#{wl.tag}</span>
+                    <a
+                      href={routes.entries({ scope: { kind: 'tag', tag: wl.tag }, view: 'unread' })}
+                      class="badge bg-accent/12 text-accent hover:bg-accent/20"
+                    >
+                      #{wl.tag}
+                    </a>
                   {/if}
                 </div>
               </td>
@@ -458,7 +463,7 @@
 
               <td class="px-3 py-2 align-middle font-mono text-xs">
                 <a
-                  href={buildEntriesHref({ status: 'unread', watchlist_id: wl.id })}
+                  href={routes.entries({ scope: { kind: 'watchlist', id: wl.id }, view: 'unread' })}
                   class="hover:text-accent hover:underline"
                 >
                   {wl.counts.unread}
