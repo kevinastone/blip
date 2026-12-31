@@ -363,7 +363,10 @@
   </div>
 
   <div class="mt-4 flex items-center justify-between text-sm text-muted">
-    <span>Showing {entries.length} of {totalMatching} entries</span>
+    <span>
+      Showing {query.offset + 1}–{query.offset + entries.length} of {totalMatching}
+      {totalMatching === 1 ? 'entry' : 'entries'}
+    </span>
     <div class="flex items-center gap-2">
       {#if hasPrev}
         <a href={prevUrl} class="btn btn-sm">← Previous</a>
