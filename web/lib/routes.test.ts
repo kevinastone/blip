@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { activeNavFor, getNavItems, parseEntriesQuery, routes } from './routes'
+import {
+  activeNavFor,
+  getNavItems,
+  globalEntriesTitle,
+  parseEntriesQuery,
+  routes,
+  scopedEntriesTitle,
+} from './routes'
 
 describe('parseEntriesQuery', () => {
   it('defaults empty params and scope to unread entries with limit 100 and offset 0', () => {
@@ -200,5 +207,15 @@ describe('navigation helpers', () => {
     expect(activeNavFor('/watchlists', {})).toBe('watchlists')
     expect(activeNavFor('/entries/[id=id]', {})).toBe('all')
     expect(activeNavFor(null, {})).toBe('unread')
+  })
+
+  it('formats global and scoped entry page titles uniformly from ENTRY_VIEWS', () => {
+    expect(globalEntriesTitle('unread', 12)).toBe('Unread (12)')
+    expect(globalEntriesTitle('starred', 12)).toBe('Starred Releases')
+    expect(globalEntriesTitle('all', 12)).toBe('All Releases')
+
+    expect(scopedEntriesTitle('Ubuntu', 'unread')).toBe('Ubuntu')
+    expect(scopedEntriesTitle('Ubuntu', 'starred')).toBe('Ubuntu · Starred')
+    expect(scopedEntriesTitle('#movies', 'all')).toBe('#movies · All')
   })
 })

@@ -1,6 +1,7 @@
 import { api } from './api'
 import type {
   EntryCounts,
+  EntrySortOrder,
   StatusResponse,
   TargetSummary,
   Watchlist,
@@ -12,6 +13,22 @@ export class ShellState {
   targets = $state<TargetSummary[]>([])
   counts = $state<EntryCounts>({ unread: 0, starred: 0, total: 0 })
   refreshToken = $state(0)
+
+  defaultSort = $derived<EntrySortOrder>(this.status?.default_sort ?? 'newest')
+
+  tags = $derived(
+    Array.from(
+      new Set(
+        this.watchlists
+          .map((w) => w.tag)
+          .filter((t): t is string => Boolean(t?.trim())),
+      ),
+    ).sort((a, b) => a.localeCompare(b)),
+  )
+
+  watchlistById(id: number): Watchlist | null {
+    return this.watchlists.find((w) => w.id === id) ?? null
+  }
 
   async load(): Promise<void> {
     const [st, wls, tgts] = await Promise.all([
