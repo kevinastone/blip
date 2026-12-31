@@ -13,6 +13,9 @@ export class ShellState {
   targets = $state<TargetSummary[]>([])
   counts = $state<EntryCounts>({ unread: 0, starred: 0, total: 0 })
   refreshToken = $state(0)
+  loading = $state(false)
+  loadError = $state<string | null>(null)
+  lastEntriesHref = $state<string | null>(null)
 
   defaultSort = $derived<EntrySortOrder>(this.status?.default_sort ?? 'newest')
 
@@ -31,15 +34,28 @@ export class ShellState {
   }
 
   async load(): Promise<void> {
-    const [st, wls, tgts] = await Promise.all([
-      api.getStatus(),
-      api.listWatchlists(),
-      api.listTargets(),
-    ])
-    this.status = st
-    this.counts = st.counts
-    this.watchlists = wls
-    this.targets = tgts
+    this.loading = true
+    this.loadError = null
+    try {
+      const [st, wls, tgts] = await Promise.all([
+        api.getStatus(),
+        api.listWatchlists(),
+        api.listTargets(),
+      ])
+      this.status = st
+      this.counts = st.counts
+      this.watchlists = wls
+      this.targets = tgts
+    } catch (err) {
+      this.loadError =
+        err instanceof Error ? err.message : 'Failed to load application state'
+    } finally {
+      this.loading = false
+    }
+  }
+
+  recordEntriesHref(href: string): void {
+    this.lastEntriesHref = href
   }
 
   async refreshWatchlists(): Promise<void> {
@@ -55,6 +71,7 @@ export class ShellState {
     this.status = st
     this.counts = st.counts
     this.watchlists = wls
+    this.loadError = null
   }
 
   setCounts(next: EntryCounts): void {

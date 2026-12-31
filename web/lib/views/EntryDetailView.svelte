@@ -1,32 +1,64 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { api } from '../api'
+  import CopyLinkButton from '../components/CopyLinkButton.svelte'
+  import DispatchButtons, {
+    type DispatchStatus,
+  } from '../components/DispatchButtons.svelte'
   import EntryMeta from '../components/EntryMeta.svelte'
-  import type { DispatchStatus } from '../components/EntryRow.svelte'
-  import { copyToClipboard, formatLocalDateTime, matchingTargets, openLabel } from '../format'
+  import {
+    copyToClipboard,
+    formatLocalDateTime,
+    matchingTargets,
+    openLabel,
+  } from '../format'
+  import { isTypingTarget } from '../keyboard'
   import { routes } from '../routes'
   import type { Entry, EntryCounts, TargetSummary } from '../types'
 
   interface Props {
     entryId: number
+    backHref?: string
     targets: TargetSummary[]
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
+    onNavigate?: (href: string) => void
   }
 
-  let { entryId, targets, onCountsChange, onWatchlistsRefresh }: Props = $props()
+  let {
+    entryId,
+    backHref = routes.entries({ view: 'unread' }),
+    targets,
+    onCountsChange,
+    onWatchlistsRefresh,
+    onNavigate,
+  }: Props = $props()
 
   let entry = $state<Entry | null>(null)
   let loading = $state(true)
   let errorMsg = $state<string | null>(null)
-  let copied = $state(false)
+  let actionError = $state<string | null>(null)
   let dispatchStates = $state<Record<string, DispatchStatus>>({})
 
+  const dispatchTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  onDestroy(() => {
+    for (const timer of dispatchTimers.values()) clearTimeout(timer)
+    dispatchTimers.clear()
+  })
+
   let entryTargets = $derived(entry ? matchingTargets(targets, entry) : [])
+  let backLabel = $derived(
+    backHref === routes.entries({ view: 'unread' })
+      ? '← Back to Unread'
+      : '← Back',
+  )
 
   $effect(() => {
     let cancelled = false
     loading = true
     errorMsg = null
+    actionError = null
     api
       .getEntry(entryId)
       .then((data) => {
@@ -45,66 +77,110 @@
     }
   })
 
+  function setDispatchState(targetId: string, status: DispatchStatus | null) {
+    const prev = dispatchTimers.get(targetId)
+    if (prev !== undefined) {
+      clearTimeout(prev)
+      dispatchTimers.delete(targetId)
+    }
+    if (status === null) {
+      const next = { ...dispatchStates }
+      delete next[targetId]
+      dispatchStates = next
+    } else {
+      dispatchStates = { ...dispatchStates, [targetId]: status }
+    }
+  }
+
   async function handleToggleRead() {
     if (!entry) return
-    const res = await api.updateEntry(entry.id, { is_read: !entry.is_read })
-    entry = res.entry
-    onCountsChange(res.counts)
-    onWatchlistsRefresh()
+    actionError = null
+    try {
+      const res = await api.updateEntry(entry.id, { is_read: !entry.is_read })
+      entry = res.entry
+      onCountsChange(res.counts)
+      onWatchlistsRefresh()
+    } catch (err) {
+      actionError =
+        err instanceof Error ? err.message : 'Failed to update read status'
+    }
   }
 
   async function handleToggleStar() {
     if (!entry) return
-    const res = await api.updateEntry(entry.id, { is_starred: !entry.is_starred })
-    entry = res.entry
-    onCountsChange(res.counts)
+    actionError = null
+    try {
+      const res = await api.updateEntry(entry.id, {
+        is_starred: !entry.is_starred,
+      })
+      entry = res.entry
+      onCountsChange(res.counts)
+    } catch (err) {
+      actionError =
+        err instanceof Error ? err.message : 'Failed to update star status'
+    }
   }
 
   async function handleDispatch(targetId: string) {
     if (!entry) return
-    dispatchStates = { ...dispatchStates, [targetId]: { state: 'pending' } }
+    setDispatchState(targetId, { state: 'pending' })
     try {
       const res = await api.dispatchEntry(entry.id, targetId)
       entry = res.entry
       onCountsChange(res.counts)
       if (res.receipt.auto_marked_read) onWatchlistsRefresh()
-      dispatchStates = {
-        ...dispatchStates,
-        [targetId]: { state: 'ok', message: res.receipt.message },
-      }
-      setTimeout(() => {
-        const next = { ...dispatchStates }
-        delete next[targetId]
-        dispatchStates = next
-      }, 2500)
+      setDispatchState(targetId, { state: 'ok', message: res.receipt.message })
+      dispatchTimers.set(
+        targetId,
+        setTimeout(() => setDispatchState(targetId, null), 2500),
+      )
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Dispatch failed'
-      dispatchStates = { ...dispatchStates, [targetId]: { state: 'error', message: msg } }
-      setTimeout(() => {
-        const next = { ...dispatchStates }
-        delete next[targetId]
-        dispatchStates = next
-      }, 3000)
+      setDispatchState(targetId, { state: 'error', message: msg })
+      dispatchTimers.set(
+        targetId,
+        setTimeout(() => setDispatchState(targetId, null), 3000),
+      )
     }
   }
 
-  async function handleCopyClick(ev: MouseEvent) {
-    if (!entry?.download_url) return
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) {
+  function handleKeydown(ev: KeyboardEvent) {
+    if (isTypingTarget(ev)) return
+
+    if (ev.key === 'Escape') {
+      ev.preventDefault()
+      onNavigate?.(backHref)
       return
     }
-    ev.preventDefault()
-    await copyToClipboard(entry.download_url)
-    copied = true
-    setTimeout(() => {
-      copied = false
-    }, 1500)
+    if (!entry) return
+
+    if (ev.key === 'm') {
+      ev.preventDefault()
+      void handleToggleRead()
+    } else if (ev.key === 's') {
+      ev.preventDefault()
+      void handleToggleStar()
+    } else if (ev.key === 'c' && entry.download_url) {
+      ev.preventDefault()
+      void copyToClipboard(entry.download_url)
+    } else if (ev.key === 'd') {
+      const firstTarget = entryTargets[0]
+      if (firstTarget && dispatchStates[firstTarget.id]?.state !== 'pending') {
+        ev.preventDefault()
+        void handleDispatch(firstTarget.id)
+      }
+    } else if (ev.key === 'v' && entry.entry_url) {
+      ev.preventDefault()
+      window.open(entry.entry_url, '_blank', 'noopener')
+    }
   }
 </script>
 
 <svelte:head>
   <title>{entry ? `${entry.title} — blip` : 'Entry — blip'}</title>
 </svelte:head>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if loading}
   <div class="mt-4 rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
@@ -113,14 +189,14 @@
 {:else if errorMsg || !entry}
   <div class="mt-4 rounded-lg border border-danger bg-elevated p-4 text-danger">
     <p class="mb-3">{errorMsg ?? 'Entry not found'}</p>
-    <a href={routes.entries({ view: 'unread' })} class="btn btn-sm">← Back to Unread</a>
+    <a href={backHref} class="btn btn-sm">{backLabel}</a>
   </div>
 {:else}
   <div
     class="my-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-elevated p-3"
   >
     <div class="flex flex-wrap items-center gap-2">
-      <a href={routes.entries({ view: 'unread' })} class="btn btn-sm">← Back to Unread</a>
+      <a href={backHref} class="btn btn-sm">{backLabel}</a>
       <a
         href={routes.entries({ scope: { kind: 'watchlist', id: entry.watchlist.id }, view: 'all' })}
         class="btn btn-sm"
@@ -130,29 +206,11 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5">
-      {#each entryTargets as t (t.id)}
-        <button
-          type="button"
-          class="btn btn-sm btn-dispatch {dispatchStates[t.id]?.state === 'ok'
-            ? 'btn-ok'
-            : dispatchStates[t.id]?.state === 'error'
-              ? 'btn-err'
-              : ''}"
-          disabled={dispatchStates[t.id]?.state === 'pending'}
-          onclick={() => handleDispatch(t.id)}
-          title={dispatchStates[t.id]?.message ?? `Send to ${t.name}`}
-        >
-          {#if dispatchStates[t.id]?.state === 'pending'}
-            Sending…
-          {:else if dispatchStates[t.id]?.state === 'ok'}
-            Sent ✓
-          {:else if dispatchStates[t.id]?.state === 'error'}
-            Failed
-          {:else}
-            → {t.name}
-          {/if}
-        </button>
-      {/each}
+      <DispatchButtons
+        targets={entryTargets}
+        states={dispatchStates}
+        onDispatch={handleDispatch}
+      />
 
       {#if entry.entry_url}
         <a
@@ -166,14 +224,7 @@
       {/if}
 
       {#if entry.download_url}
-        <a
-          href={entry.download_url}
-          class="btn btn-sm {copied ? 'btn-ok' : ''}"
-          onclick={handleCopyClick}
-          title="Left-click to copy {entry.payload_kind.toUpperCase()} URL, or right-click as a link"
-        >
-          {copied ? 'Copied ✓' : 'Copy Link'}
-        </a>
+        <CopyLinkButton url={entry.download_url} payloadKind={entry.payload_kind} />
         <a
           href={entry.download_url}
           class="btn btn-sm"
@@ -197,6 +248,12 @@
       </button>
     </div>
   </div>
+
+  {#if actionError}
+    <div class="mb-4 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger" role="alert">
+      {actionError}
+    </div>
+  {/if}
 
   <article class="rounded-lg border border-border bg-elevated p-4">
     <h1 class="m-0 wrap-break-word text-lg leading-snug font-semibold text-ink">

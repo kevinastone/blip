@@ -110,4 +110,27 @@ describe('ShellState SSE subscription', () => {
 
     stop()
   })
+
+  it('captures startup load errors and clears them on retry', async () => {
+    vi.spyOn(api, 'getStatus').mockRejectedValueOnce(new Error('Network down'))
+    vi.spyOn(api, 'listWatchlists').mockResolvedValue([])
+    vi.spyOn(api, 'listTargets').mockResolvedValue([])
+
+    const state = new ShellState()
+    await state.load()
+    expect(state.loadError).toBe('Network down')
+    expect(state.loading).toBe(false)
+
+    vi.spyOn(api, 'getStatus').mockResolvedValueOnce(makeStatus())
+    await state.load()
+    expect(state.loadError).toBeNull()
+    expect(state.status).not.toBeNull()
+  })
+
+  it('tracks last visited entries href', () => {
+    const state = new ShellState()
+    expect(state.lastEntriesHref).toBeNull()
+    state.recordEntriesHref('/watchlists/2/starred?q=4k')
+    expect(state.lastEntriesHref).toBe('/watchlists/2/starred?q=4k')
+  })
 })

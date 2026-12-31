@@ -1,9 +1,11 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { onDestroy, type Snippet } from 'svelte'
   import { api } from '../api'
-  import EntryRow, { type DispatchStatus } from '../components/EntryRow.svelte'
+  import type { DispatchStatus } from '../components/DispatchButtons.svelte'
+  import EntryRow from '../components/EntryRow.svelte'
   import EntryViewTabs from '../components/EntryViewTabs.svelte'
   import { copyToClipboard, matchingTargets } from '../format'
+  import { isTypingTarget } from '../keyboard'
   import { routes } from '../routes'
   import type {
     EntriesQuery,
@@ -147,7 +149,20 @@
     }
   }
 
+  const dispatchTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  onDestroy(() => {
+    for (const timer of dispatchTimers.values()) clearTimeout(timer)
+    dispatchTimers.clear()
+  })
+
   function setDispatchStatus(entryId: number, targetId: string, status: DispatchStatus | null) {
+    const key = `${entryId}:${targetId}`
+    const prevTimer = dispatchTimers.get(key)
+    if (prevTimer !== undefined) {
+      clearTimeout(prevTimer)
+      dispatchTimers.delete(key)
+    }
     const existing = { ...(dispatchByEntry[entryId] ?? {}) }
     if (status === null) {
       delete existing[targetId]
@@ -155,6 +170,15 @@
       existing[targetId] = status
     }
     dispatchByEntry = { ...dispatchByEntry, [entryId]: existing }
+  }
+
+  function scheduleClearDispatch(entryId: number, targetId: string, delayMs: number) {
+    const key = `${entryId}:${targetId}`
+    const timer = setTimeout(() => {
+      dispatchTimers.delete(key)
+      setDispatchStatus(entryId, targetId, null)
+    }, delayMs)
+    dispatchTimers.set(key, timer)
   }
 
   async function handleDispatch(entry: Entry, targetId: string) {
@@ -167,11 +191,11 @@
         onWatchlistsRefresh()
       }
       setDispatchStatus(entry.id, targetId, { state: 'ok', message: res.receipt.message })
-      setTimeout(() => setDispatchStatus(entry.id, targetId, null), 2500)
+      scheduleClearDispatch(entry.id, targetId, 2500)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Dispatch failed'
       setDispatchStatus(entry.id, targetId, { state: 'error', message: msg })
-      setTimeout(() => setDispatchStatus(entry.id, targetId, null), 3000)
+      scheduleClearDispatch(entry.id, targetId, 3000)
     }
   }
 
@@ -206,17 +230,7 @@
   }
 
   function handleKeydown(ev: KeyboardEvent) {
-    const tag = (ev.target as HTMLElement | null)?.tagName ?? ''
-    if (
-      tag === 'INPUT' ||
-      tag === 'SELECT' ||
-      tag === 'TEXTAREA' ||
-      ev.metaKey ||
-      ev.ctrlKey ||
-      ev.altKey
-    ) {
-      return
-    }
+    if (isTypingTarget(ev)) return
     if (!entries.length) return
 
     if (ev.key === 'j') {
@@ -349,7 +363,10 @@
   </div>
 
   <div class="mt-4 flex items-center justify-between text-sm text-muted">
-    <span>Showing {entries.length} of {totalMatching} entries</span>
+    <span>
+      Showing {query.offset + 1}–{query.offset + entries.length} of {totalMatching}
+      {totalMatching === 1 ? 'entry' : 'entries'}
+    </span>
     <div class="flex items-center gap-2">
       {#if hasPrev}
         <a href={prevUrl} class="btn btn-sm">← Previous</a>
