@@ -3,17 +3,17 @@
   import TagFilterSelect from '#lib/components/TagFilterSelect.svelte'
   import { globalEntriesTitle, routes } from '#lib/routes.ts'
   import { shell } from '#lib/shell.svelte.ts'
-  import type { EntryView } from '#lib/types.ts'
   import { goto } from '$app/navigation'
   import type { PageProps } from './$types'
 
-  let { params }: PageProps = $props()
+  let { data }: PageProps = $props()
 
-  let view = $derived<EntryView>(params.view ?? 'unread')
-  let title = $derived(globalEntriesTitle(view, shell.counts.unread))
+  let title = $derived(
+    globalEntriesTitle(data.query.view, shell.counts.unread),
+  )
 </script>
 
-<EntriesRoute entryScope={{ kind: 'all' }} view={params.view} {title}>
+<EntriesRoute {data} {title}>
   {#snippet extraFilters(query)}
     <TagFilterSelect
       tags={shell.tags}

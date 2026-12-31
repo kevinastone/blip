@@ -5,13 +5,14 @@
   import { goto } from '$app/navigation'
   import type { PageProps } from './$types'
 
-  let { params }: PageProps = $props()
+  let { data }: PageProps = $props()
 
   let backHref = $derived(shell.lastEntriesHref ?? routes.entries({ view: 'unread' }))
 </script>
 
 <EntryDetailView
-  entryId={params.id}
+  initialEntry={data.entry}
+  loadError={data.error}
   {backHref}
   targets={shell.targets}
   onCountsChange={(c) => shell.setCounts(c)}

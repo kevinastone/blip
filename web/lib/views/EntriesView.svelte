@@ -11,41 +11,45 @@
     EntriesQuery,
     Entry,
     EntryCounts,
+    EntryListPage,
     EntrySortOrder,
     TargetSummary,
   } from '../types'
 
   interface Props {
     query: EntriesQuery
+    initialPage: EntryListPage | null
+    loadError?: string | null
     title: string
     defaultSort: EntrySortOrder
     targets: TargetSummary[]
     hasWatchlists?: boolean
-    refreshToken: number
     header?: Snippet
     extraFilters?: Snippet<[EntriesQuery]>
     onCountsChange: (counts: EntryCounts) => void
     onWatchlistsRefresh: () => void
+    onRefresh?: () => Promise<void>
     onNavigate?: (href: string) => void
   }
 
   let {
     query,
+    initialPage,
+    loadError = null,
     title,
     defaultSort,
     targets,
     hasWatchlists = true,
-    refreshToken,
     header,
     extraFilters,
     onCountsChange,
     onWatchlistsRefresh,
+    onRefresh,
     onNavigate,
   }: Props = $props()
 
   let entries = $state<Entry[]>([])
   let totalMatching = $state(0)
-  let loading = $state(true)
   let errorMsg = $state<string | null>(null)
   let searchInput = $state('')
   let markingRead = $state(false)
@@ -56,6 +60,16 @@
 
   $effect(() => {
     searchInput = query.q
+  })
+
+  $effect(() => {
+    entries = initialPage?.entries ?? []
+    totalMatching = initialPage?.total_matching ?? 0
+    errorMsg = loadError
+    focusedIdx = -1
+    if (initialPage) {
+      onCountsChange(initialPage.counts)
+    }
   })
 
   let effectiveSort = $derived<EntrySortOrder>(query.sort ?? defaultSort)
@@ -89,32 +103,6 @@
       defaultSort,
     ),
   )
-
-  let fetchSeq = 0
-
-  async function loadEntries(q: EntriesQuery) {
-    const seq = ++fetchSeq
-    loading = true
-    errorMsg = null
-    try {
-      const page = await api.listEntries(q)
-      if (seq !== fetchSeq) return
-      entries = page.entries
-      totalMatching = page.total_matching
-      onCountsChange(page.counts)
-      focusedIdx = -1
-    } catch (err) {
-      if (seq !== fetchSeq) return
-      errorMsg = err instanceof Error ? err.message : 'Failed to load entries'
-    } finally {
-      if (seq === fetchSeq) loading = false
-    }
-  }
-
-  $effect(() => {
-    void refreshToken
-    loadEntries(query)
-  })
 
   function updateQuery(patch: Partial<EntriesQuery>) {
     const next: EntriesQuery = {
@@ -172,7 +160,7 @@
       })
       onCountsChange(res.counts)
       onWatchlistsRefresh()
-      await loadEntries(query)
+      await onRefresh?.()
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : 'Failed to mark entries read'
     } finally {
@@ -283,11 +271,7 @@
   </div>
 {/if}
 
-{#if loading && entries.length === 0}
-  <div class="rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
-    Loading entries…
-  </div>
-{:else if entries.length === 0}
+{#if entries.length === 0}
   <div class="rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
     {#if !hasWatchlists}
       <p class="mb-3">No watchlists configured yet.</p>

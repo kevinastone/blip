@@ -11,7 +11,8 @@
   import type { Entry, EntryCounts, TargetSummary } from '../types'
 
   interface Props {
-    entryId: number
+    initialEntry: Entry | null
+    loadError?: string | null
     backHref?: string
     targets: TargetSummary[]
     onCountsChange: (counts: EntryCounts) => void
@@ -20,7 +21,8 @@
   }
 
   let {
-    entryId,
+    initialEntry,
+    loadError = null,
     backHref = routes.entries({ view: 'unread' }),
     targets,
     onCountsChange,
@@ -29,12 +31,15 @@
   }: Props = $props()
 
   let entry = $state<Entry | null>(null)
-  let loading = $state(true)
-  let errorMsg = $state<string | null>(null)
   let actionError = $state<string | null>(null)
   const dispatcher = new DispatchController()
 
   onDestroy(() => dispatcher.destroy())
+
+  $effect(() => {
+    entry = initialEntry
+    actionError = null
+  })
 
   let entryTargets = $derived(entry ? matchingTargets(targets, entry) : [])
   let dispatchStates = $derived(entry ? dispatcher.forEntry(entry.id) : {})
@@ -43,29 +48,6 @@
       ? '← Back to Unread'
       : '← Back',
   )
-
-  $effect(() => {
-    let cancelled = false
-    loading = true
-    errorMsg = null
-    actionError = null
-    api
-      .getEntry(entryId)
-      .then((data) => {
-        if (cancelled) return
-        entry = data
-      })
-      .catch((err) => {
-        if (cancelled) return
-        errorMsg = err instanceof Error ? err.message : 'Failed to load entry'
-      })
-      .finally(() => {
-        if (!cancelled) loading = false
-      })
-    return () => {
-      cancelled = true
-    }
-  })
 
   async function handleToggleRead() {
     if (!entry) return
@@ -128,13 +110,9 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#if loading}
-  <div class="mt-4 rounded-lg border border-border bg-elevated px-4 py-12 text-center text-muted">
-    Loading entry…
-  </div>
-{:else if errorMsg || !entry}
+{#if loadError || !entry}
   <div class="mt-4 rounded-lg border border-danger bg-elevated p-4 text-danger">
-    <p class="mb-3">{errorMsg ?? 'Entry not found'}</p>
+    <p class="mb-3">{loadError ?? 'Entry not found'}</p>
     <a href={backHref} class="btn btn-sm">{backLabel}</a>
   </div>
 {:else}

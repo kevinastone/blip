@@ -23,13 +23,17 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  fetchFn: typeof fetch = fetch,
+): Promise<T> {
   const headers = new Headers(init?.headers)
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
-  const resp = await fetch(path, { ...init, headers })
+  const resp = await fetchFn(path, { ...init, headers })
   if (resp.status === 204) {
     return undefined as T
   }
@@ -111,7 +115,7 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
 
-  listEntries: (query: EntriesQuery) => {
+  listEntries: (query: EntriesQuery, fetchFn?: typeof fetch) => {
     let path: string
     switch (query.scope.kind) {
       case 'watchlist':
@@ -136,10 +140,15 @@ export const api = {
     if (query.sort) params.set('sort', query.sort)
     params.set('limit', String(query.limit))
     params.set('offset', String(query.offset))
-    return request<EntryListPage>(`${path}?${params.toString()}`)
+    return request<EntryListPage>(
+      `${path}?${params.toString()}`,
+      undefined,
+      fetchFn,
+    )
   },
 
-  getEntry: (id: number) => request<Entry>(`/api/v1/entries/${id}`),
+  getEntry: (id: number, fetchFn?: typeof fetch) =>
+    request<Entry>(`/api/v1/entries/${id}`, undefined, fetchFn),
 
   updateEntry: (
     id: number,

@@ -4,17 +4,16 @@
   import TagFilterSelect from '#lib/components/TagFilterSelect.svelte'
   import { routes, scopedEntriesTitle } from '#lib/routes.ts'
   import { shell } from '#lib/shell.svelte.ts'
-  import type { EntryView } from '#lib/types.ts'
   import { goto } from '$app/navigation'
   import type { PageProps } from './$types'
 
-  let { params }: PageProps = $props()
+  let { data, params }: PageProps = $props()
 
-  let view = $derived<EntryView>(params.view ?? 'unread')
+  let view = $derived(data.query.view)
   let title = $derived(scopedEntriesTitle(`#${params.tag}`, view))
 </script>
 
-<EntriesRoute entryScope={{ kind: 'tag', tag: params.tag }} view={params.view} {title}>
+<EntriesRoute {data} {title}>
   {#snippet header()}
     <ScopeHeader>
       <a href={routes.entries({ view })} class="text-muted hover:text-ink hover:underline">
