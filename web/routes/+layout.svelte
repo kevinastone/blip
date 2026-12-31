@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
+  import { clock } from '#lib/clock.svelte.ts'
   import Topbar from '#lib/components/Topbar.svelte'
   import { handleShortcut } from '#lib/keyboard.ts'
   import { activeNavFor, isEntriesRouteId } from '#lib/routes.ts'
@@ -18,7 +19,12 @@
 
   onMount(() => {
     void shell.load()
-    return shell.subscribeToEvents()
+    const stopEvents = shell.subscribeToEvents()
+    const stopClock = clock.start()
+    return () => {
+      stopEvents()
+      stopClock()
+    }
   })
 
   afterNavigate(({ to }) => {

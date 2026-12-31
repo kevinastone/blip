@@ -32,10 +32,13 @@ export function formatLocalDateTime(iso: string): string {
   return localTimeFmt ? localTimeFmt.format(d) : d.toUTCString()
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(
+  iso: string,
+  nowMs: number = Date.now(),
+): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  const secs = Math.floor((Date.now() - d.getTime()) / 1000)
+  const secs = Math.floor((nowMs - d.getTime()) / 1000)
   if (secs < 0) return 'just now'
   if (secs < 60) return `${secs}s ago`
   if (secs < 3600) return `${Math.floor(secs / 60)}m ago`
