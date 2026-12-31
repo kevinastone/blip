@@ -6,13 +6,8 @@
     type DispatchStatus,
   } from '../components/DispatchButtons.svelte'
   import EntryMeta from '../components/EntryMeta.svelte'
-  import {
-    copyToClipboard,
-    formatLocalDateTime,
-    matchingTargets,
-    openLabel,
-  } from '../format'
-  import { isTypingTarget } from '../keyboard'
+  import { formatLocalDateTime, matchingTargets, openLabel } from '../format'
+  import { entryShortcuts, handleShortcut } from '../keyboard'
   import { routes } from '../routes'
   import type { Entry, EntryCounts, TargetSummary } from '../types'
 
@@ -145,34 +140,19 @@
   }
 
   function handleKeydown(ev: KeyboardEvent) {
-    if (isTypingTarget(ev)) return
-
-    if (ev.key === 'Escape') {
-      ev.preventDefault()
-      onNavigate?.(backHref)
-      return
-    }
-    if (!entry) return
-
-    if (ev.key === 'm') {
-      ev.preventDefault()
-      void handleToggleRead()
-    } else if (ev.key === 's') {
-      ev.preventDefault()
-      void handleToggleStar()
-    } else if (ev.key === 'c' && entry.download_url) {
-      ev.preventDefault()
-      void copyToClipboard(entry.download_url)
-    } else if (ev.key === 'd') {
-      const firstTarget = entryTargets[0]
-      if (firstTarget && dispatchStates[firstTarget.id]?.state !== 'pending') {
-        ev.preventDefault()
-        void handleDispatch(firstTarget.id)
-      }
-    } else if (ev.key === 'v' && entry.entry_url) {
-      ev.preventDefault()
-      window.open(entry.entry_url, '_blank', 'noopener')
-    }
+    handleShortcut(ev, {
+      Escape: () => onNavigate?.(backHref),
+      ...(entry
+        ? entryShortcuts({
+            entry,
+            targets,
+            dispatchStates,
+            onToggleRead: () => void handleToggleRead(),
+            onToggleStar: () => void handleToggleStar(),
+            onDispatch: (id) => void handleDispatch(id),
+          })
+        : {}),
+    })
   }
 </script>
 
