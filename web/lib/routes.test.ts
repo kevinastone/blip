@@ -3,6 +3,7 @@ import {
   activeNavFor,
   getNavItems,
   globalEntriesTitle,
+  isEntriesRouteId,
   parseEntriesQuery,
   routes,
   scopedEntriesTitle,
@@ -217,5 +218,14 @@ describe('navigation helpers', () => {
     expect(scopedEntriesTitle('Ubuntu', 'unread')).toBe('Ubuntu')
     expect(scopedEntriesTitle('Ubuntu', 'starred')).toBe('Ubuntu · Starred')
     expect(scopedEntriesTitle('#movies', 'all')).toBe('#movies · All')
+  })
+
+  it('identifies entries route IDs for back-navigation tracking', () => {
+    expect(isEntriesRouteId('/[[view=view]]')).toBe(true)
+    expect(isEntriesRouteId('/tags/[tag]/[[view=view]]')).toBe(true)
+    expect(isEntriesRouteId('/watchlists/[id=id]/[[view=view]]')).toBe(true)
+    expect(isEntriesRouteId('/entries/[id=id]')).toBe(false)
+    expect(isEntriesRouteId('/watchlists')).toBe(false)
+    expect(isEntriesRouteId(null)).toBe(false)
   })
 })

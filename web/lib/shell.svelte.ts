@@ -13,6 +13,7 @@ export class ShellState {
   targets = $state<TargetSummary[]>([])
   counts = $state<EntryCounts>({ unread: 0, starred: 0, total: 0 })
   refreshToken = $state(0)
+  lastEntriesHref = $state<string | null>(null)
 
   defaultSort = $derived<EntrySortOrder>(this.status?.default_sort ?? 'newest')
 
@@ -40,6 +41,10 @@ export class ShellState {
     this.counts = st.counts
     this.watchlists = wls
     this.targets = tgts
+  }
+
+  recordEntriesHref(href: string): void {
+    this.lastEntriesHref = href
   }
 
   async refreshWatchlists(): Promise<void> {
