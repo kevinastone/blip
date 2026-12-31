@@ -16,7 +16,6 @@ describe('EntryDetailView', () => {
       is_read: false,
       is_starred: false,
     })
-    vi.spyOn(api, 'getEntry').mockResolvedValue(entry)
     const updateMock = vi
       .spyOn(api, 'updateEntry')
       .mockResolvedValueOnce({
@@ -31,7 +30,7 @@ describe('EntryDetailView', () => {
 
     render(EntryDetailView, {
       props: {
-        entryId: 42,
+        initialEntry: entry,
         backHref: '/tags/linux/starred?q=debian',
         targets: [makeTarget()],
         onCountsChange: vi.fn(),
@@ -64,14 +63,13 @@ describe('EntryDetailView', () => {
 
   it('displays an inline error banner when toggling read fails instead of hiding the entry', async () => {
     const entry = makeEntry({ id: 7, title: 'Arch ISO', is_read: false })
-    vi.spyOn(api, 'getEntry').mockResolvedValue(entry)
     vi.spyOn(api, 'updateEntry').mockRejectedValue(
       new Error('Database unavailable'),
     )
 
     render(EntryDetailView, {
       props: {
-        entryId: 7,
+        initialEntry: entry,
         targets: [],
         onCountsChange: vi.fn(),
         onWatchlistsRefresh: vi.fn(),

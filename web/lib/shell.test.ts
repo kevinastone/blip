@@ -49,14 +49,15 @@ describe('ShellState SSE subscription', () => {
     })
   })
 
-  it('refreshes status, watchlists, and refreshToken when a polled event arrives', async () => {
+  it('invalidates entries/entry deps and refreshes status and watchlists when a polled event arrives', async () => {
     vi.stubGlobal('EventSource', FakeEventSource)
     const status = makeStatus({ counts: { unread: 7, starred: 1, total: 12 } })
     const watchlists = [makeWatchlist({ title: 'Updated Feed' })]
     const statusSpy = vi.spyOn(api, 'getStatus').mockResolvedValue(status)
     const wlSpy = vi.spyOn(api, 'listWatchlists').mockResolvedValue(watchlists)
+    const invalidateSpy = vi.fn().mockResolvedValue(undefined)
 
-    const state = new ShellState()
+    const state = new ShellState(invalidateSpy)
     const stop = state.subscribeToEvents()
 
     expect(FakeEventSource.instances).toHaveLength(1)
@@ -70,7 +71,8 @@ describe('ShellState SSE subscription', () => {
       expect(state.watchlists[0]?.title).toBe('Updated Feed')
     })
 
-    expect(state.refreshToken).toBe(1)
+    expect(invalidateSpy).toHaveBeenCalledWith('blip:entries')
+    expect(invalidateSpy).toHaveBeenCalledWith('blip:entry')
 
     stop()
     expect(FakeEventSource.instances[0].closed).toBe(true)
@@ -87,14 +89,15 @@ describe('ShellState SSE subscription', () => {
     const wlSpy = vi
       .spyOn(api, 'listWatchlists')
       .mockResolvedValue([makeWatchlist()])
+    const invalidateSpy = vi.fn().mockResolvedValue(undefined)
 
-    const state = new ShellState()
+    const state = new ShellState(invalidateSpy)
     const stop = state.subscribeToEvents()
 
     FakeEventSource.instances[0].emit('polled')
     expect(statusSpy).not.toHaveBeenCalled()
     expect(wlSpy).not.toHaveBeenCalled()
-    expect(state.refreshToken).toBe(0)
+    expect(invalidateSpy).not.toHaveBeenCalled()
 
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
@@ -106,7 +109,8 @@ describe('ShellState SSE subscription', () => {
       expect(statusSpy).toHaveBeenCalledTimes(1)
       expect(wlSpy).toHaveBeenCalledTimes(1)
     })
-    expect(state.refreshToken).toBe(1)
+    expect(invalidateSpy).toHaveBeenCalledWith('blip:entries')
+    expect(invalidateSpy).toHaveBeenCalledWith('blip:entry')
 
     stop()
   })

@@ -22,16 +22,9 @@ describe('EntriesView', () => {
     vi.restoreAllMocks()
   })
 
-  it('loads entries and preserves active watchlist filter on Unread/Starred/All tab links', async () => {
+  it('renders loaded entries and preserves active watchlist filter on Unread/Starred/All tab links', async () => {
     const entry = makeEntry({ id: 201, title: 'Ubuntu 26.04 LTS ISO' })
     const counts = { unread: 1, starred: 0, total: 5 }
-    vi.spyOn(api, 'listEntries').mockResolvedValue({
-      entries: [entry],
-      total_matching: 1,
-      counts,
-      limit: 100,
-      offset: 0,
-    })
 
     const onCountsChange = vi.fn()
     render(EntriesView, {
@@ -40,10 +33,16 @@ describe('EntriesView', () => {
           view: 'unread',
           scope: { kind: 'watchlist', id: 2 },
         }),
+        initialPage: {
+          entries: [entry],
+          total_matching: 1,
+          counts,
+          limit: 100,
+          offset: 0,
+        },
         title: 'Ubuntu',
         defaultSort: 'newest',
         targets: [makeTarget()],
-        refreshToken: 0,
         onCountsChange,
         onWatchlistsRefresh: vi.fn(),
       },
@@ -75,30 +74,31 @@ describe('EntriesView', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('sends active filter scope when clicking Mark visible read', async () => {
+  it('sends active filter scope and calls onRefresh when clicking Mark visible read', async () => {
     const e1 = makeEntry({ id: 10, title: 'Release A', is_read: false })
     const e2 = makeEntry({ id: 25, title: 'Release B', is_read: false })
-    vi.spyOn(api, 'listEntries').mockResolvedValue({
-      entries: [e1, e2],
-      total_matching: 2,
-      counts: { unread: 2, starred: 0, total: 2 },
-      limit: 100,
-      offset: 0,
-    })
     const bulkMock = vi.spyOn(api, 'bulkMarkRead').mockResolvedValue({
       marked_read: 2,
       counts: { unread: 0, starred: 0, total: 2 },
     })
+    const onRefresh = vi.fn().mockResolvedValue(undefined)
 
     render(EntriesView, {
       props: {
         query: baseQuery({ scope: { kind: 'watchlist', id: 2 }, q: 'iso' }),
+        initialPage: {
+          entries: [e1, e2],
+          total_matching: 2,
+          counts: { unread: 2, starred: 0, total: 2 },
+          limit: 100,
+          offset: 0,
+        },
         title: 'Linux',
         defaultSort: 'newest',
         targets: [],
-        refreshToken: 0,
         onCountsChange: vi.fn(),
         onWatchlistsRefresh: vi.fn(),
+        onRefresh,
       },
     })
 
@@ -113,6 +113,7 @@ describe('EntriesView', () => {
         scope: { kind: 'watchlist', id: 2 },
         query: 'iso',
       })
+      expect(onRefresh).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -129,13 +130,6 @@ describe('EntriesView', () => {
       is_read: false,
       is_starred: false,
     })
-    vi.spyOn(api, 'listEntries').mockResolvedValue({
-      entries: [e1, e2],
-      total_matching: 2,
-      counts: { unread: 2, starred: 0, total: 2 },
-      limit: 100,
-      offset: 0,
-    })
     const updateMock = vi.spyOn(api, 'updateEntry').mockResolvedValue({
       entry: { ...e2, is_read: true },
       counts: { unread: 1, starred: 0, total: 2 },
@@ -144,10 +138,16 @@ describe('EntriesView', () => {
     render(EntriesView, {
       props: {
         query: baseQuery(),
+        initialPage: {
+          entries: [e1, e2],
+          total_matching: 2,
+          counts: { unread: 2, starred: 0, total: 2 },
+          limit: 100,
+          offset: 0,
+        },
         title: 'Unread (2)',
         defaultSort: 'newest',
         targets: [],
-        refreshToken: 0,
         onCountsChange: vi.fn(),
         onWatchlistsRefresh: vi.fn(),
       },

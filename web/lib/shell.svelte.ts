@@ -1,4 +1,6 @@
+import { invalidate } from '$app/navigation'
 import { api } from './api'
+import { ENTRIES_DEP, ENTRY_DEP } from './entries-load'
 import type {
   EntryCounts,
   EntrySortOrder,
@@ -7,15 +9,29 @@ import type {
   Watchlist,
 } from './types'
 
+type InvalidateFn = (dep: string) => Promise<void>
+
+async function defaultInvalidate(dep: string): Promise<void> {
+  try {
+    await invalidate(dep)
+  } catch {
+    // ignore if called before SvelteKit router initializes
+  }
+}
+
 export class ShellState {
   status = $state<StatusResponse | null>(null)
   watchlists = $state<Watchlist[]>([])
   targets = $state<TargetSummary[]>([])
   counts = $state<EntryCounts>({ unread: 0, starred: 0, total: 0 })
-  refreshToken = $state(0)
   loading = $state(false)
   loadError = $state<string | null>(null)
   lastEntriesHref = $state<string | null>(null)
+  private invalidateDep: InvalidateFn
+
+  constructor(invalidateDep: InvalidateFn = defaultInvalidate) {
+    this.invalidateDep = invalidateDep
+  }
 
   defaultSort = $derived<EntrySortOrder>(this.status?.default_sort ?? 'newest')
 
@@ -79,9 +95,12 @@ export class ShellState {
   }
 
   async triggerRefresh(): Promise<void> {
-    this.refreshToken += 1
     try {
-      await this.reloadWatchlistsAndStatus()
+      await Promise.all([
+        this.invalidateDep(ENTRIES_DEP),
+        this.invalidateDep(ENTRY_DEP),
+        this.reloadWatchlistsAndStatus(),
+      ])
     } catch {
       // ignore transient background refresh failures
     }
