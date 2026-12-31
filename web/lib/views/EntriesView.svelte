@@ -4,8 +4,8 @@
   import type { DispatchStatus } from '../components/DispatchButtons.svelte'
   import EntryRow from '../components/EntryRow.svelte'
   import EntryViewTabs from '../components/EntryViewTabs.svelte'
-  import { copyToClipboard, matchingTargets, pluralize } from '../format'
-  import { isTypingTarget } from '../keyboard'
+  import { pluralize } from '../format'
+  import { entryShortcuts, handleShortcut } from '../keyboard'
   import { routes } from '../routes'
   import type {
     EntriesQuery,
@@ -230,40 +230,31 @@
   }
 
   function handleKeydown(ev: KeyboardEvent) {
-    if (isTypingTarget(ev)) return
     if (!entries.length) return
-
-    if (ev.key === 'j') {
-      ev.preventDefault()
-      focusRow(focusedIdx + 1)
-    } else if (ev.key === 'k') {
-      ev.preventDefault()
-      focusRow(focusedIdx <= 0 ? 0 : focusedIdx - 1)
-    } else if (focusedIdx >= 0 && entries[focusedIdx]) {
-      const focused = entries[focusedIdx]
-      if (ev.key === 'm') {
-        ev.preventDefault()
-        handleToggleRead(focused)
-      } else if (ev.key === 's') {
-        ev.preventDefault()
-        handleToggleStar(focused)
-      } else if (ev.key === 'c' && focused.download_url) {
-        ev.preventDefault()
-        copyToClipboard(focused.download_url)
-      } else if (ev.key === 'd') {
-        const firstTarget = matchingTargets(targets, focused)[0]
-        if (firstTarget && dispatchByEntry[focused.id]?.[firstTarget.id]?.state !== 'pending') {
-          ev.preventDefault()
-          handleDispatch(focused, firstTarget.id)
-        }
-      } else if (ev.key === 'Enter' || ev.key === 'o') {
-        ev.preventDefault()
-        onNavigate?.(routes.entry(focused.id))
-      } else if (ev.key === 'v' && focused.entry_url) {
-        ev.preventDefault()
-        window.open(focused.entry_url, '_blank', 'noopener')
-      }
+    const focused = focusedIdx >= 0 ? entries[focusedIdx] : null
+    const openFocused = () => {
+      if (!focused) return false
+      onNavigate?.(routes.entry(focused.id))
     }
+
+    handleShortcut(ev, {
+      j: () => focusRow(focusedIdx + 1),
+      k: () => focusRow(focusedIdx <= 0 ? 0 : focusedIdx - 1),
+      ...(focused
+        ? {
+            Enter: openFocused,
+            o: openFocused,
+            ...entryShortcuts({
+              entry: focused,
+              targets,
+              dispatchStates: dispatchByEntry[focused.id],
+              onToggleRead: () => void handleToggleRead(focused),
+              onToggleStar: () => void handleToggleStar(focused),
+              onDispatch: (id) => void handleDispatch(focused, id),
+            }),
+          }
+        : {}),
+    })
   }
 </script>
 

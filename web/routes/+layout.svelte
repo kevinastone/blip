@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte'
   import Topbar from '#lib/components/Topbar.svelte'
-  import { isTypingTarget } from '#lib/keyboard.ts'
+  import { handleShortcut } from '#lib/keyboard.ts'
   import { activeNavFor, isEntriesRouteId } from '#lib/routes.ts'
   import { shell } from '#lib/shell.svelte.ts'
   import { afterNavigate } from '$app/navigation'
@@ -30,10 +30,11 @@
   let activeNav = $derived(activeNavFor(page.route.id, page.params))
 
   function handleGlobalKeydown(ev: KeyboardEvent) {
-    if (isTypingTarget(ev)) return
-    if (ev.key === '?') {
-      showKbd = !showKbd
-    }
+    handleShortcut(ev, {
+      '?': () => {
+        showKbd = !showKbd
+      },
+    })
   }
 </script>
 
