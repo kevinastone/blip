@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from '../api'
   import AddWatchlistForm from '../components/AddWatchlistForm.svelte'
   import SystemStatusBar from '../components/SystemStatusBar.svelte'
   import WatchlistRow from '../components/WatchlistRow.svelte'
@@ -19,6 +20,33 @@
 
   let bannerError = $state<string | null>(null)
   let editingId = $state<number | null>(null)
+
+  async function runRowAction(fn: () => Promise<void>, fallbackMessage: string) {
+    bannerError = null
+    try {
+      await fn()
+      await onChanged()
+    } catch (err) {
+      bannerError = err instanceof Error ? err.message : fallbackMessage
+    }
+  }
+
+  function handleToggleEnabled(wl: Watchlist) {
+    void runRowAction(
+      () => api.updateWatchlist(wl.id, { enabled: !wl.enabled }).then(() => {}),
+      'Failed to toggle watchlist',
+    )
+  }
+
+  function handleDelete(wl: Watchlist) {
+    if (!window.confirm(`Delete watchlist "${wl.title}" and all its entries?`)) {
+      return
+    }
+    void runRowAction(async () => {
+      await api.deleteWatchlist(wl.id)
+      if (editingId === wl.id) editingId = null
+    }, 'Failed to delete watchlist')
+  }
 </script>
 
 <svelte:head>
@@ -30,17 +58,13 @@
 {/if}
 
 {#if bannerError}
-  <div class="mt-4 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger">
+  <div class="mt-4 rounded-lg border border-danger bg-elevated px-3 py-2 text-sm text-danger" role="alert">
     {bannerError}
   </div>
 {/if}
 
 {#if !strictMode}
-  <AddWatchlistForm
-    {defaultIntervalSecs}
-    onCreated={onChanged}
-    onError={(msg) => (bannerError = msg)}
-  />
+  <AddWatchlistForm {defaultIntervalSecs} onCreated={onChanged} />
 {/if}
 
 <section class="mt-4 rounded-lg border border-border bg-elevated p-4">
@@ -74,8 +98,9 @@
               {defaultIntervalSecs}
               editing={editingId === wl.id}
               onToggleEdit={() => (editingId = editingId === wl.id ? null : wl.id)}
-              {onChanged}
-              onError={(msg) => (bannerError = msg)}
+              onToggleEnabled={handleToggleEnabled}
+              onDelete={handleDelete}
+              onSaved={onChanged}
             />
           {/each}
         </tbody>

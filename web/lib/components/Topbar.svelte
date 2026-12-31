@@ -2,6 +2,7 @@
   import { api } from '../api'
   import { getNavItems, type NavSection, routes } from '../routes'
   import type { EntryCounts } from '../types'
+  import AsyncActionButton from './AsyncActionButton.svelte'
 
   interface Props {
     activeNav: NavSection
@@ -13,27 +14,8 @@
 
   let { activeNav, counts, showKbd, onToggleKbd, onRefreshed }: Props = $props()
 
-  let refreshState = $state<'idle' | 'pending' | 'queued' | 'error'>('idle')
   const navItems = getNavItems()
   const homeHref = routes.entries({ view: 'unread' })
-
-  async function handleRefreshAll() {
-    if (refreshState === 'pending') return
-    refreshState = 'pending'
-    try {
-      await api.refreshAllWatchlists()
-      refreshState = 'queued'
-      onRefreshed?.()
-      setTimeout(() => {
-        refreshState = 'idle'
-      }, 2000)
-    } catch {
-      refreshState = 'error'
-      setTimeout(() => {
-        refreshState = 'idle'
-      }, 2500)
-    }
-  }
 
   const navLinkBase =
     'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors'
@@ -69,27 +51,15 @@
     </nav>
 
     <div class="flex flex-wrap items-center gap-1.5">
-      <button
-        type="button"
-        class="btn btn-sm {refreshState === 'queued'
-          ? 'btn-ok'
-          : refreshState === 'error'
-            ? 'btn-err'
-            : ''}"
-        disabled={refreshState === 'pending'}
-        onclick={handleRefreshAll}
+      <AsyncActionButton
+        action={() => api.refreshAllWatchlists()}
+        idleLabel="↻ Refresh"
+        pendingLabel="Polling…"
+        okLabel="Queued ✓"
+        errorLabel="Failed"
         title="Queue immediate poll for all enabled feeds"
-      >
-        {#if refreshState === 'pending'}
-          Polling…
-        {:else if refreshState === 'queued'}
-          Queued ✓
-        {:else if refreshState === 'error'}
-          Failed
-        {:else}
-          ↻ Refresh
-        {/if}
-      </button>
+        onSuccess={onRefreshed}
+      />
 
       <button
         type="button"
